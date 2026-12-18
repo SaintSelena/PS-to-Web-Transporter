@@ -1,0 +1,10 @@
+{
+  "name": "photoshop-web-transporter-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Bridge server for Photoshop-to-Web-transporter",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

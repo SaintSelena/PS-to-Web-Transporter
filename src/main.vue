@@ -1,0 +1,177 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { photoshop } from "./globals";
+
+const webviewUI = import.meta.env.VITE_BOLT_WEBVIEW_UI === "true";
+const webviewBootStatus = ref<"loading" | "ready" | "failed">(
+  webviewUI ? "loading" : "ready",
+);
+const webviewBootMessage = ref("");
+let booted = false;
+let booting = false;
+
+const webviewPlaceholderText = computed(() => {
+  if (webviewBootStatus.value === "failed") {
+    return webviewBootMessage.value
+      ? `面板加载失败：${webviewBootMessage.value}`
+      : "面板加载失败，请重载插件后重试。";
+  }
+  return "面板已显示。打开文档后移入鼠标会自动加载，也可点击「加载面板」手动加载。";
+});
+
+const panelHasDocument = (): boolean => {
+  try {
+    return ((photoshop as any).app?.documents?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+};
+
+const bootWebview = (force = false) => {
+  if (booted || booting || !webviewUI) return;
+  if (!force && !panelHasDocument()) return;
+  booting = true;
+  window.setTimeout(() => {
+    void import("./webview-setup-host")
+      .then(({ webviewInitHost }) => webviewInitHost())
+      .then(() => {
+        booted = true;
+        booting = false;
+        webviewBootStatus.value = "ready";
+      })
+      .catch((error) => {
+        const message =
+          error instanceof Error ? error.message : String(error ?? "unknown error");
+        booting = false;
+        webviewBootStatus.value = "failed";
+        webviewBootMessage.value = message;
+        console.error("webviewInitHost failed", error);
+        // Do not leave a half-created WebView2 controller behind.
+        void import("./webview-setup-host")
+          .then(({ disposeWebviewHost }) => disposeWebviewHost())
+          .catch(() => {});
+      });
+  }, 300);
+};
+
+const shutdownHostBridge = () => {
+  // Best-effort: if the panel/webview is already gone, still ask the local
+  // Bridge process to exit so it does not outlive the plugin.
+  void import("./api/host-bridge")
+    .then(({ shutdownBridge }) => shutdownBridge())
+    .catch(() => {});
+};
+
+const onUxpCommand = (event: any) => {
+  const commandId = String(event?.commandId || "");
+  if (commandId !== "uxpshowpanel" && commandId !== "uxphidepanel") return;
+  const visible = commandId === "uxpshowpanel";
+  console.log("[host] panel visibility command:", commandId);
+  import("./webview-setup-host")
+    .then(({ notifyPanelVisibility }) => notifyPanelVisibility(visible))
+    .catch(() => {});
+};
+
+onMounted(() => {
+  if (webviewUI) window.addEventListener("beforeunload", shutdownHostBridge);
+  // Photoshop 不保证 entrypoints 的 panel hide/show 生效；社区验证可用的信号是
+  // 文档级的 uxpcommand（uxphidepanel / uxpshowpanel）。收到后转给 webview。
+  document.addEventListener("uxpcommand", onUxpCommand as EventListener);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("uxpcommand", onUxpCommand as EventListener);
+  if (!webviewUI) return;
+  window.removeEventListener("beforeunload", shutdownHostBridge);
+  shutdownHostBridge();
+  if (!booted) return;
+  // Dispose the WebView2 after the shutdown request.
+  import("./webview-setup-host")
+    .then(({ disposeWebviewHost }) => disposeWebviewHost())
+    .catch((error) => {
+      console.warn("disposeWebviewHost failed", error);
+    });
+});
+</script>
+
+<template>
+  <main
+    v-if="webviewUI && webviewBootStatus !== 'ready'"
+    class="webview-host-shell"
+    @pointerenter="bootWebview()"
+    @pointermove="bootWebview()"
+    @click="bootWebview()"
+  >
+    <div class="webview-host-placeholder">
+      <p>{{ webviewPlaceholderText }}</p>
+      <button
+        v-if="webviewBootStatus === 'loading'"
+        class="load-panel-button"
+        type="button"
+        @click="bootWebview(true)"
+      >
+        加载面板
+      </button>
+    </div>
+  </main>
+  <main v-else-if="!webviewUI" class="fallback-shell">
+    <p>当前构建未启用 Webview UI。</p>
+  </main>
+</template>
+
+<style scoped>
+.webview-host-shell,
+.fallback-shell {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.webview-host-shell {
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  background: #171a1f;
+  z-index: 1;
+}
+
+.webview-host-placeholder,
+.fallback-shell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  color: #c8d1dc;
+  font-size: 13px;
+  text-align: center;
+}
+
+.webview-host-placeholder {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.load-panel-button {
+  padding: 6px 14px;
+  border: 1px solid #3d8bff;
+  border-radius: 4px;
+  background: #1f5fbf;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.load-panel-button:hover {
+  background: #2a72d8;
+}
+
+.webview-host-placeholder p,
+.fallback-shell p {
+  margin: 0;
+}
+</style>
