@@ -9,6 +9,18 @@ A local, manual-only bridge between Photoshop and web-based image tools on Windo
 
 ---
 
+## 📖 图文使用说明（新手推荐先看这个）
+
+**第一次安装、不知道怎么操作按钮？** 请看带大图的逐步说明，从「Chrome + 篡改猴 + 网页脚本 + PS 插件」全部从头讲起，包含 **28 张实拍步骤图**：
+
+### 👉 [打开《PS to Web Transporter 图文使用说明》](docs/使用说明-图片版.md)
+
+内容覆盖：安装前的四项准备 → Chrome 安装篡改猴与用户脚本 → Photoshop 插件安装与首次启动授权 → 从 PS 发图到网页 → 在 AI 网站粘贴上传 → 右键/下载把结果送回 PS → 各个设置项、手动发送方式、局域网模式与日志位置。
+
+> 截图里字号较小的注释可以 **点击图片打开原尺寸大图** 查看。本说明与 [安装与升级指南（文字版）](docs/INSTALL.md) 配合使用。
+
+---
+
 ## 下载与安装（普通用户看这里）
 
 **不需要自己编译，也不需要从源码安装。所有可直接使用的安装包都在 GitHub 的 Releases 页面：**
@@ -32,7 +44,8 @@ A local, manual-only bridge between Photoshop and web-based image tools on Windo
 2. **装浏览器端**：在 Chrome / Edge 等 Chromium 浏览器（也包括 Ego Lite 等同类浏览器）中安装 **Tampermonkey（篡改猴）** 扩展；然后把 `PS-to-Web-Transporter-v1.15.75.user.js` 导入 Tampermonkey。部分新版浏览器还需要在扩展详情里打开 **「允许运行用户脚本 / Allow User Scripts」**。
 3. **配对使用**：Photoshop 顶部菜单「增效工具 / Plugins」→「PS-to-Web」打开面板，首次使用请阅读并同意使用声明；面板会自动启动本地桥接（首次可能弹出权限确认，请点允许）。随后浏览器打开任意普通网页，右侧应出现 **Web Transporter** 网页面板并显示已连接。
 
-详细步骤、Ego Lite 特殊开关、更新与卸载见：[安装与升级指南](docs/INSTALL.md)。
+不会操作、需要看截图一步步做：请看 **[图文使用说明](docs/使用说明-图片版.md)**（推荐新手）。
+更简洁的文字清单、Ego Lite 特殊开关、更新与卸载见：[安装与升级指南（文字版）](docs/INSTALL.md)。
 
 ### 🤖 让 Agent 帮你安装或排查
 
