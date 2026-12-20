@@ -197,6 +197,62 @@ export const openExternalUrl = async (url: string, developerText = "打开下载
   }
 };
 
+export interface PickedManualImage {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+export interface PickManualImagesResult {
+  ok: boolean;
+  cancelled?: boolean;
+  files?: PickedManualImage[];
+  rejected?: number;
+  unsupported?: boolean;
+  error?: string;
+}
+
+// UXP WebView 不保证支持 HTML input[type=file]，改由宿主调用 UXP 原生文件选择器。
+export const pickManualImages = async (): Promise<PickManualImagesResult> => {
+  const fs = (uxp as any)?.storage?.localFileSystem;
+  if (!fs || typeof fs.getFileForOpening !== "function") {
+    return { ok: false, unsupported: true, error: "当前宿主不支持系统文件选择器" };
+  }
+  try {
+    const selected = await fs.getFileForOpening({
+      allowMultiple: true,
+      types: ["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+    });
+    if (!selected) return { ok: true, cancelled: true, files: [] };
+
+    const list = Array.isArray(selected) ? selected : [selected];
+    const files: PickedManualImage[] = [];
+    let rejected = 0;
+    for (const file of list) {
+      try {
+        const buffer = await file.read({ format: binaryFormat() }) as ArrayBuffer;
+        const mimeType = detectRasterImageMime(buffer);
+        if (!mimeType || !["image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"].includes(mimeType)) {
+          rejected++;
+          continue;
+        }
+        files.push({
+          name: String(file?.name || "image"),
+          mimeType,
+          dataUrl: base64ToDataUrl(arrayBufferToBase64(buffer), mimeType),
+        });
+      } catch {
+        rejected++;
+      }
+    }
+    return { ok: true, files, rejected };
+  } catch (err) {
+    const message = String((err as Error)?.message || err || "打开文件选择器失败");
+    if (/cancel/i.test(message)) return { ok: true, cancelled: true, files: [] };
+    return { ok: false, error: message };
+  }
+};
+
 const getCacheDir = async (category: CacheCategory): Promise<any> => {  if (cacheDirMap[category]) return cacheDirMap[category];
   try {
     const root = await getCacheRootDir();

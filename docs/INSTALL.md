@@ -1,6 +1,6 @@
 # 安装与升级指南
 
-> 适用版本：v1.15.82（Windows）
+> 适用版本：v1.15.83（Windows）
 > 不想看长文？先看带 28 张截图的 **[图文使用说明](使用说明-图片版.md)**，或 README 顶部有「三步快速安装」。本文件是文字版清单，用于照着做或交给 Agent 时逐项核对。
 
 ## 1. 先下载两个正式文件
@@ -11,8 +11,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `PS-to-Web-Transporter-v1.15.82-plugin.zip` | Photoshop 插件包，**已经包含** `bridge-server` 桥接与启动器；解压即用 |
-| `PS-to-Web-Transporter-v1.15.82.user.js` | 网页端油猴脚本；在浏览器里安装 |
+| `PS-to-Web-Transporter-v1.15.83-plugin.zip` | Photoshop 插件包，**已经包含** `bridge-server` 桥接与启动器；解压即用 |
+| `PS-to-Web-Transporter-v1.15.83.user.js` | 网页端油猴脚本；在浏览器里安装 |
 | `SHA256SUMS.txt` | 两个文件的 SHA256，可选校验 |
 
 > 请从 Releases 下载，不要在 GitHub 的源码压缩包（Download ZIP / Code → Download ZIP）里找安装包：源码压缩包是给开发者的，不含已构建好的 PS 插件。
@@ -25,7 +25,7 @@
 2. 找到 Photoshop 的安装目录，例如：
    `C:\Program Files\Adobe\Adobe Photoshop 2026\`
    进入其中的 `Plug-ins` 文件夹；如果该目录不存在可自行创建（名称以实际安装为准，部分版本为 `Plug-ins`）。
-3. 把下载的 `PS-to-Web-Transporter-v1.15.82-plugin.zip` **解压到 `Plug-ins` 目录**。解压后必须形成这样一层：
+3. 把下载的 `PS-to-Web-Transporter-v1.15.83-plugin.zip` **解压到 `Plug-ins` 目录**。解压后必须形成这样一层：
    ```text
    <Photoshop 安装目录>\Plug-ins\PS-to-Web\manifest.json
    <Photoshop 安装目录>\Plug-ins\PS-to-Web\index.html
@@ -52,7 +52,7 @@
 - 只从官方扩展商店安装；不要安装来源不明的 CRX 或第三方改包。
 - 安装后确认扩展处于启用状态。
 
-### 3.2 安装 `PS-to-Web-Transporter-v1.15.82.user.js`
+### 3.2 安装 `PS-to-Web-Transporter-v1.15.83.user.js`
 
 任选一个成功的方法：
 
@@ -60,7 +60,7 @@
 - **方法 B（导入）**：点击浏览器工具栏的 Tampermonkey 图标 →「管理面板 / Dashboard」→ 切换到「实用工具 / Utilities」→ 在「从文件导入 / Import from file」选择该 `.user.js` → 确认安装。
 - **方法 C（手动新建）**：Tampermonkey 管理面板 → 点「+」新建脚本 → 用该文件全部内容替换编辑器内容 → `Ctrl+S` 保存。
 
-脚本名称应为 **Web Transporter**，版本号 **1.15.82**；在管理面板的「已安装脚本」里应能看到且为启用状态。
+脚本名称应为 **Web Transporter**，版本号 **1.15.83**；在管理面板的「已安装脚本」里应能看到且为启用状态。
 
 ### 3.3 打开「允许运行用户脚本」开关（重要）
 
@@ -84,7 +84,7 @@
 | PS 插件已加载 | 顶部「增效工具 / Plugins」能看到 `PS-to-Web`，点开有面板 |
 | PS 面板与桥接 | 面板状态显示已连接（本机 `127.0.0.1:19001`）；首次可能弹出权限框，已点允许 |
 | 桥接身份正确 | 见下方健康检查，返回 JSON 中 `"app":"web-transporter"` |
-| 网页脚本已运行 | 在普通网页右侧出现 `Web Transporter` 面板，版本 `1.15.82` |
+| 网页脚本已运行 | 在普通网页右侧出现 `Web Transporter` 面板，版本 `1.15.83` |
 | PS → 网页 | PS 面板导出并发送后，网页面板「从 PS 接收」出现同一张图 |
 | 网页 → PS | 在网页面板点「粘贴发送」（或注入剪贴板后复制图片再发），PS 面板日志出现「收到并校验网页图片」并提示「图片已置入文档」 |
 
@@ -94,7 +94,7 @@
 Invoke-RestMethod http://127.0.0.1:19001/api/health | ConvertTo-Json -Depth 3
 ```
 
-预期至少包含：`ok: true`、`app: "web-transporter"`、`version: "1.15.82"`、`port: 19001`。如果返回的是其他程序或没有响应，见 `docs/TROUBLESHOOTING.md`。
+预期至少包含：`ok: true`、`app: "web-transporter"`、`version: "1.15.83"`、`port: 19001`。如果返回的是其他程序或没有响应，见 `docs/TROUBLESHOOTING.md`。
 
 ---
 

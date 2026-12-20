@@ -1680,6 +1680,7 @@ const THUMB_FALLBACK =
 const manualItems = ref<ManualItem[]>([]);
 let manualItemSeq = 0;
 const manualPlacing = ref(false);
+const manualPicking = ref(false);
 const manualProgress = ref("");
 const manualError = ref("");
 const dropHover = ref(false);
@@ -1688,6 +1689,7 @@ const dropHover = ref(false);
 const pendingHostReplies = new Map<string, (msg: any) => void>();
 const HOST_REPLY_TYPES = new Set([
   "wt-external-image-added",
+  "wt-manual-images-picked",
   "wt-place-cache-result",
   "wt-clipboard-place-result",
   "wt-bridge-diagnostics-result",
@@ -1879,11 +1881,42 @@ const handleManualDrop = async (e: DragEvent) => {
   await addManualFiles(files);
 };
 
-const handleManualPaste = async (e: ClipboardEvent) => {
-  const files = Array.from(e.clipboardData?.files || []);
-  if (files.length === 0) return;
-  e.preventDefault();
-  await addManualFiles(files);
+const openManualFilePicker = async () => {
+  if (manualPicking.value || manualPlacing.value) return;
+  manualPicking.value = true;
+  manualError.value = "";
+  try {
+    const reply = await awaitHost("wt-pick-manual-images", {}, "wt-manual-images-picked", 300000);
+    if (!reply) return;
+    if (!reply.ok) {
+      manualError.value = "打开文件选择器失败：" + (reply.error || "未知错误");
+      addLog("error", manualError.value);
+      return;
+    }
+    if (reply.rejected) {
+      addLog("warn", "已忽略 " + reply.rejected + " 个非图片文件（支持 png/jpg/webp/bmp/gif，暂不支持 PSD）");
+    }
+    const picked = Array.isArray(reply.files) ? reply.files : [];
+    if (picked.length === 0) return;
+    const files: File[] = [];
+    for (const item of picked) {
+      try {
+        const blob = await (await fetch(String(item.dataUrl || ""))).blob();
+        if (!blob.size) continue;
+        files.push(new File([blob], String(item.name || "image.png"), {
+          type: String(item.mimeType || blob.type || "image/png"),
+        }));
+      } catch {
+        addLog("warn", "读取所选图片失败: " + String(item.name || "未知文件"));
+      }
+    }
+    if (files.length) await addManualFiles(files);
+  } catch (err) {
+    manualError.value = "打开文件选择器失败：" + ((err as Error)?.message || "未知错误");
+    addLog("error", manualError.value);
+  } finally {
+    manualPicking.value = false;
+  }
 };
 
 const removeManualItem = (id: number) => {
@@ -2314,7 +2347,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.82";
+const APP_VERSION = "1.15.83";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2811,6 +2844,25 @@ onBeforeUnmount(() => {
             <span class="fact-key">桥接服务</span>
             <span class="fact-value" :class="'tone-' + statusBridge.tone">{{ statusBridge.text }}</span>
           </div>
+          <div class="status-fact status-fact-actions">
+            <span class="fact-key"></span>
+            <div class="status-inline-actions" role="group" aria-label="桥接服务操作">
+              <button
+                class="btn btn-primary"
+                :disabled="bridgeStarting || bridgeConnected"
+                @click="startBridge()"
+              >
+                {{ bridgeStarting ? "启动中..." : bridgeConnected ? "已连接" : "启动桥接" }}
+              </button>
+              <button
+                class="btn btn-danger"
+                :disabled="!bridgeConnected && !bridgeStarting"
+                @click="stopBridge"
+              >
+                停止桥接
+              </button>
+            </div>
+          </div>
           <div class="status-fact">
             <span class="fact-key">网页端</span>
             <span class="fact-value" :class="'tone-' + statusPeer.tone">{{ statusPeer.text }}</span>
@@ -2818,6 +2870,25 @@ onBeforeUnmount(() => {
           <div class="status-fact">
             <span class="fact-key">链路</span>
             <span class="fact-value">{{ statusLink }}</span>
+          </div>
+          <div class="status-fact status-fact-actions">
+            <span class="fact-key"></span>
+            <div class="status-inline-actions" role="group" aria-label="链路选择">
+              <button
+                class="btn btn-sm"
+                :class="{ 'btn-mode-active': bridgeMode === 'local' }"
+                :disabled="modeSwitching || !bridgeConnected || bridgeMode === 'local'"
+                @pointerdown.left="setBridgeMode('local')"
+                @click="setBridgeMode('local')"
+              >本机</button>
+              <button
+                class="btn btn-sm"
+                :class="{ 'btn-mode-active': bridgeMode === 'lan' }"
+                :disabled="modeSwitching || !bridgeConnected || bridgeMode === 'lan'"
+                @pointerdown.left="setBridgeMode('lan')"
+                @click="setBridgeMode('lan')"
+              >局域网</button>
+            </div>
           </div>
         </div>
         <div v-if="portConflict" class="bridge-inline-warning">
@@ -2835,7 +2906,7 @@ onBeforeUnmount(() => {
           桥接启动时 Photoshop 会弹出权限确认，请点「允许」。若看不到弹窗：点「停止桥接」，再点「启动桥接」，权限窗会重新弹出。
         </div>
         <div class="hint-text bridge-purpose-hint annotation">
-          桥接服务用于在网页和 Photoshop 之间传递选区、图片和任务。启动/停止已移到「设置」的第一项。
+          桥接服务用于在网页和 Photoshop 之间传递选区、图片和任务。
         </div>
         <div v-if="!bridgeConnected" class="hint-text bridge-start-hint">
           启动桥接后，「发送到网页」「从网页接收」才会启用；手动置入与导出快照不依赖桥接。
@@ -2930,12 +3001,13 @@ onBeforeUnmount(() => {
           class="drop-zone"
           :class="{ 'drop-zone-hover': dropHover }"
           tabindex="0"
+          title="拖动图片到这里，或双击选择文件"
           @dragover.prevent="dropHover = true"
           @dragleave.prevent="dropHover = false"
           @drop.prevent="handleManualDrop"
-          @paste="handleManualPaste"
+          @dblclick.prevent="openManualFilePicker"
         >
-          {{ dropHover ? "松开即可加入备选区" : "把图片拖到这里（可多张，也支持 Ctrl+V 粘贴）" }}
+          {{ dropHover ? "松开即可加入备选区" : manualPicking ? "正在打开文件选择器..." : "把图片拖到这里，或双击选择文件（可多张）" }}
         </div>
 
         <div v-if="manualItems.length" class="thumb-grid">
@@ -3026,7 +3098,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-show="!sectionCollapsed.export" class="section-body">
-        <div class="button-row">
+        <div class="button-row export-action-stack">
           <button class="btn btn-primary" :disabled="snapshotExporting" @click="runSnapshotExport">
             {{ snapshotExporting ? "导出中..." : "导出快照" }}
           </button>
@@ -3041,12 +3113,12 @@ onBeforeUnmount(() => {
               class="btn btn-sm"
               :class="{ 'btn-mode-active': snapshotDestination === 'default' }"
               @click="setSnapshotDestination('default')"
-            >导出到默认位置</button>
+            >默认位置</button>
             <button
               class="btn btn-sm"
               :class="{ 'btn-mode-active': snapshotDestination === 'document' }"
               @click="setSnapshotDestination('document')"
-            >导出到当前文件旁边</button>
+            >当前文件旁边</button>
           </div>
         </div>
         <div class="hint-text annotation">
@@ -3089,32 +3161,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-show="!sectionCollapsed.settings" class="section-body">
-        <div class="settings-row">
-          <span class="settings-label">桥接服务</span>
-          <span class="status-value" :class="'tone-' + statusBridge.tone">{{ statusBridge.text }}</span>
-        </div>
-        <div class="button-row">
-          <button
-            class="btn btn-primary"
-            :disabled="bridgeStarting || bridgeConnected"
-            @click="startBridge()"
-          >
-            {{ bridgeStarting ? "启动中..." : bridgeConnected ? "已连接" : "启动桥接" }}
-          </button>
-          <button
-            class="btn btn-danger"
-            :disabled="!bridgeConnected && !bridgeStarting"
-            @click="stopBridge"
-          >
-            停止桥接
-          </button>
-        </div>
-        <div v-if="bridgeStartError" class="bridge-inline-warning">
-          {{ bridgeStartError }}
-        </div>
-        <div class="hint-text annotation">
-          启动时 PS 会弹权限窗，请点「允许」。若看不到弹窗：点「停止桥接」，再点「启动桥接」重新申请一次。
-        </div>
         <div class="settings-group-title">遇到问题</div>
         <div class="button-row">
           <button
@@ -3130,53 +3176,8 @@ onBeforeUnmount(() => {
           <span class="settings-label">使用声明</span>
           <button class="btn btn-sm" @click="openUsageStatement">查看全文</button>
         </div>
-        <div class="settings-row shortcut-settings-row">
-          <span class="settings-label">预览快捷键</span>
-          <div class="shortcut-list">
-            <div class="shortcut-line">
-              <span class="shortcut-scope">发送大图</span>
-              <span><kbd>Enter</kbd> 重新发送</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>Esc</kbd> 退出</span>
-            </div>
-            <div class="shortcut-line">
-              <span class="shortcut-scope">接收大图</span>
-              <span><kbd>←</kbd> / <kbd>Page Up</kbd> 上一张</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>→</kbd> / <kbd>Page Down</kbd> 下一张</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>Home</kbd> 首页</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>End</kbd> 末页</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>Enter</kbd> 置入文档</span>
-              <span class="shortcut-sep">·</span>
-              <span><kbd>Esc</kbd> 退出</span>
-            </div>
-            <div class="shortcut-note">仅在插件面板获得键盘焦点时生效。</div>
-          </div>
-        </div>
-        <div class="settings-row">
-          <span class="settings-label">运行位置</span>
-          <div class="button-row">
-            <button
-              class="btn btn-sm"
-              :class="{ 'btn-mode-active': bridgeMode === 'local' }"
-              :disabled="modeSwitching || !bridgeConnected || bridgeMode === 'local'"
-              @pointerdown.left="setBridgeMode('local')"
-              @click="setBridgeMode('local')"
-            >本机</button>
-            <button
-              class="btn btn-sm"
-              :class="{ 'btn-mode-active': bridgeMode === 'lan' }"
-              :disabled="modeSwitching || !bridgeConnected || bridgeMode === 'lan'"
-              @pointerdown.left="setBridgeMode('lan')"
-              @click="setBridgeMode('lan')"
-            >局域网</button>
-          </div>
-        </div>
         <div class="hint-text annotation">
-          本设置决定 PS 和网页之间在本机互传，还是在本机与局域网另一台设备之间互传。当前：{{ bridgeMode === 'lan' ? '本机 Photoshop ↔ 局域网另一台设备上的网页' : '本机 Photoshop ↔ 本机网页' }}。
+          运行位置决定 PS 和网页之间在本机互传，还是在本机与局域网另一台设备之间互传。当前：{{ bridgeMode === 'lan' ? '本机 Photoshop ↔ 局域网另一台设备上的网页' : '本机 Photoshop ↔ 本机网页' }}。
         </div>
         <div v-if="bridgeMode === 'lan'" class="hint-text lan-mode-note annotation">
           将网页侧插件脚本安装在您局域网中的另一台设备上；本模式下，本机 Photoshop 插件与另一台设备的网页插件可以互访。
@@ -3298,6 +3299,32 @@ onBeforeUnmount(() => {
               :class="{ 'btn-mode-active': exportPanelEnabled }"
               @click="setExportPanelEnabled(!exportPanelEnabled)"
             >导出快照</button>
+          </div>
+        </div>
+        <div class="settings-row shortcut-settings-row">
+          <span class="settings-label">预览快捷键</span>
+          <div class="shortcut-list">
+            <div class="shortcut-line">
+              <span class="shortcut-scope">发送大图</span>
+              <span><kbd>Enter</kbd> 重新发送</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Esc</kbd> 退出</span>
+            </div>
+            <div class="shortcut-line">
+              <span class="shortcut-scope">接收大图</span>
+              <span><kbd>←</kbd> / <kbd>Page Up</kbd> 上一张</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>→</kbd> / <kbd>Page Down</kbd> 下一张</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Home</kbd> 首页</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>End</kbd> 末页</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Enter</kbd> 置入文档</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Esc</kbd> 退出</span>
+            </div>
+            <div class="shortcut-note">仅在插件面板获得键盘焦点时生效。</div>
           </div>
         </div>
         <div class="settings-row">
@@ -3835,7 +3862,8 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: #8899aa;
   background: rgba(255, 255, 255, 0.02);
-  cursor: default;
+  cursor: pointer;
+  user-select: none;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
   outline: none;
 }
@@ -4004,6 +4032,15 @@ onBeforeUnmount(() => {
 .manual-action-stack {
   flex-direction: column;
   align-items: stretch;
+}
+
+.export-action-stack {
+  flex-direction: column;
+  align-items: center;
+}
+
+.export-action-stack .btn {
+  min-width: 120px;
 }
 
 .btn {
@@ -4557,6 +4594,19 @@ button.btn-pressed {
 .fact-value.tone-wait { color: #fcd34d; }
 .fact-value.tone-err { color: #fca5a5; }
 .fact-value.tone-muted { color: #9aa3ad; }
+
+.status-fact-actions {
+  padding-top: 0;
+  padding-bottom: 7px;
+}
+
+.status-inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
 
 .bridge-wait-hint {
   display: flex;

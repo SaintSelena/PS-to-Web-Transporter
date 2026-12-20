@@ -32,6 +32,7 @@ import {
   readBridgePort,
   writeBridgePort,
   openExternalUrl,
+  pickManualImages,
   type CacheCategory,
 } from "./api/host-bridge";
 
@@ -398,6 +399,25 @@ const handleWebviewMessage = async (e: MessageEvent) => {
     }
 
     // ---- Manual placement: external queue + clipboard ----
+    case "wt-pick-manual-images": {
+      try {
+        const picked = await pickManualImages();
+        postToWebview({
+          type: "wt-manual-images-picked",
+          requestId: (msg as any).requestId || "",
+          ...picked,
+        });
+      } catch (err) {
+        postToWebview({
+          type: "wt-manual-images-picked",
+          requestId: (msg as any).requestId || "",
+          ok: false,
+          error: (err as Error)?.message || "打开文件选择器失败",
+        });
+      }
+      break;
+    }
+
     case "wt-add-external-image": {
       const dataUrl = String((msg as any).dataUrl || "");
       const name = String((msg as any).name || "external.png");

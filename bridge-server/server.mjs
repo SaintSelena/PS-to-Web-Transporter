@@ -61,7 +61,7 @@ const countCacheEntries = (dir) => {
 };
 
 // ---- Contract constants (v1.2.0 / protocol 1) ----
-const BRIDGE_VERSION = "1.15.82";
+const BRIDGE_VERSION = "1.15.83";
 const PROTOCOL_VERSION = 1;
 const LEASE_MS = 30 * 1000;
 const PROBE_TTL_MS = 30 * 1000;
