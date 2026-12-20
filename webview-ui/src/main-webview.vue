@@ -2226,7 +2226,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.78";
+const APP_VERSION = "1.15.79";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -4394,15 +4394,15 @@ button.btn-pressed {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 176px;
+  min-width: 200px;
   max-width: 100%;
-  padding: 9px 18px;
+  padding: 10px 22px;
   border: 1px solid #1a6aaa;
-  border-radius: 5px;
+  border-radius: 6px;
   background: #1a5a8a;
   color: #fff;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
   cursor: pointer;
@@ -4450,7 +4450,7 @@ button.btn-pressed {
 
 .startup-hint {
   color: #f0c36d;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
 }
 

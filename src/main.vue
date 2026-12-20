@@ -152,15 +152,15 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 176px;
+  min-width: 200px;
   max-width: 100%;
-  padding: 9px 18px;
+  padding: 10px 22px;
   border: 1px solid #1a6aaa;
-  border-radius: 5px;
+  border-radius: 6px;
   background: #1a5a8a;
   color: #fff;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
   cursor: pointer;
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
 
 .host-start-hint {
   color: #f0c36d;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
 }
 </style>
