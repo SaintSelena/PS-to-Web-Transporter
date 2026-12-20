@@ -2226,7 +2226,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.79";
+const APP_VERSION = "1.15.80";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;

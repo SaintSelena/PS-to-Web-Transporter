@@ -93,15 +93,20 @@ onBeforeUnmount(() => {
   >
     <div class="webview-host-placeholder">
       <p v-if="webviewBootStatus === 'failed'">{{ webviewPlaceholderText }}</p>
-      <button
+      <!-- UXP host 的原生 button 字体大小不可改；用 role=button 的 div 承载 -->
+      <div
         v-if="webviewBootStatus === 'idle' || webviewBootStatus === 'loading' || webviewBootStatus === 'failed'"
         class="load-panel-button startup-host-button"
-        type="button"
-        :disabled="webviewBootStatus === 'loading'"
+        role="button"
+        :tabindex="webviewBootStatus === 'loading' ? -1 : 0"
+        :aria-disabled="webviewBootStatus === 'loading'"
+        :class="{ 'is-disabled': webviewBootStatus === 'loading' }"
         @click="bootWebview()"
+        @keydown.enter="bootWebview()"
+        @keydown.space.prevent="bootWebview()"
       >
         {{ webviewBootStatus === "loading" ? "服务启动中…" : webviewBootStatus === "failed" ? "重试加载" : "启动服务" }}
-      </button>
+      </div>
       <p v-if="webviewBootStatus === 'idle'" class="host-start-hint">请点击按钮。</p>
     </div>
   </main>
@@ -164,6 +169,8 @@ onBeforeUnmount(() => {
   font-weight: 600;
   line-height: 1.5;
   cursor: pointer;
+  user-select: none;
+  outline: none;
 }
 
 .load-panel-button:hover {
@@ -171,11 +178,16 @@ onBeforeUnmount(() => {
   border-color: #2a7aba;
 }
 
-.load-panel-button:disabled {
+.load-panel-button.is-disabled,
+.load-panel-button[aria-disabled="true"] {
   background: #3a424d;
   border-color: #4a5563;
   color: #9aa7b3;
   cursor: default;
+}
+
+.load-panel-button:focus-visible {
+  box-shadow: 0 0 0 2px rgba(108, 182, 255, 0.55);
 }
 
 .webview-host-placeholder p,
