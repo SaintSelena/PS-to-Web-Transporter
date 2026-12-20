@@ -14,7 +14,7 @@ const name = "PS-to-Web";
 const manifest: UXP_Manifest = {
   id,
   name,
-  version: "1.15.81",
+  version: "1.15.82",
   main: "index.html",
   manifestVersion: 5,
   host: {

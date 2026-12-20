@@ -1377,6 +1377,17 @@ const openReceivePreview = () => {
 const closeReceivePreview = () => {
   receivePreviewOpen.value = false;
 };
+// 点击浮层空白（包括图片/按钮以外的卡片背景）关闭；点到图片、按钮或控制区不关闭。
+const previewBackdropShouldClose = (target: EventTarget | null): boolean => {
+  if (!(target instanceof Element)) return true;
+  return !target.closest("button, img, .preview-overlay-actions");
+};
+const onSendPreviewBackdropClick = (event: MouseEvent) => {
+  if (previewBackdropShouldClose(event.target)) sendPreviewOpen.value = false;
+};
+const onReceivePreviewBackdropClick = (event: MouseEvent) => {
+  if (previewBackdropShouldClose(event.target)) closeReceivePreview();
+};
 
 // ---- Receive History ----
 interface ReceiveHistoryEntry {
@@ -1456,6 +1467,64 @@ const placeCurrentReceivedImage = () => {
     imageName: receivedImageName.value || "received.png",
     cache: false, // 历史图手动重放不再重复写缓存
   });
+};
+
+// 仅当插件 WebView 拥有键盘焦点时，keydown 才会到达这里。发送/接收大图各自解释按键。
+const onPreviewKeydown = (event: KeyboardEvent) => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+
+  if (sendPreviewOpen.value) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      sendPreviewOpen.value = false;
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat || oneClickSending.value) return;
+      void sendExistingImage();
+      return;
+    }
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+    }
+    return;
+  }
+
+  if (!receivePreviewOpen.value) return;
+
+  switch (event.key) {
+    case "Escape":
+      event.preventDefault();
+      closeReceivePreview();
+      break;
+    case "Enter":
+      event.preventDefault();
+      if (!event.repeat) placeCurrentReceivedImage();
+      break;
+    case "ArrowLeft":
+    case "PageUp":
+      event.preventDefault();
+      goToHistoryPrev();
+      break;
+    case "ArrowRight":
+    case "PageDown":
+      event.preventDefault();
+      goToHistoryNext();
+      break;
+    case "Home":
+      event.preventDefault();
+      goToHistoryFirst();
+      break;
+    case "End":
+      event.preventDefault();
+      goToHistoryLast();
+      break;
+    case "ArrowUp":
+    case "ArrowDown":
+      event.preventDefault();
+      break;
+  }
 };
 
 // ---- Cache State (psOut / webIn / external) ----
@@ -2245,7 +2314,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.81";
+const APP_VERSION = "1.15.82";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2525,6 +2594,8 @@ onMounted(() => {
   window.setTimeout(forcePanelRepaint, 350);
   // Listen for host messages (RPC responses + diagnostics)
   window.addEventListener("message", onHostMessage);
+  // 面板内大图的键盘快捷键（只有 WebView 聚焦时才会收到事件）
+  window.addEventListener("keydown", onPreviewKeydown);
   // 监听器就绪后再查询同意状态，避免回复丢失
   postToHost({ type: "wt-usage-get" });
   window.setTimeout(() => { usageLoaded.value = true; }, 1500);
@@ -2556,6 +2627,7 @@ onBeforeUnmount(() => {
   if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
   clearStartupTimers();
   window.removeEventListener("message", onHostMessage);
+  window.removeEventListener("keydown", onPreviewKeydown);
   document.removeEventListener("pointerdown", flashPressedButton, true);
   document.removeEventListener("visibilitychange", onPanelVisible);
   window.removeEventListener("focus", onPanelVisible);
@@ -3058,6 +3130,32 @@ onBeforeUnmount(() => {
           <span class="settings-label">使用声明</span>
           <button class="btn btn-sm" @click="openUsageStatement">查看全文</button>
         </div>
+        <div class="settings-row shortcut-settings-row">
+          <span class="settings-label">预览快捷键</span>
+          <div class="shortcut-list">
+            <div class="shortcut-line">
+              <span class="shortcut-scope">发送大图</span>
+              <span><kbd>Enter</kbd> 重新发送</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Esc</kbd> 退出</span>
+            </div>
+            <div class="shortcut-line">
+              <span class="shortcut-scope">接收大图</span>
+              <span><kbd>←</kbd> / <kbd>Page Up</kbd> 上一张</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>→</kbd> / <kbd>Page Down</kbd> 下一张</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Home</kbd> 首页</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>End</kbd> 末页</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Enter</kbd> 置入文档</span>
+              <span class="shortcut-sep">·</span>
+              <span><kbd>Esc</kbd> 退出</span>
+            </div>
+            <div class="shortcut-note">仅在插件面板获得键盘焦点时生效。</div>
+          </div>
+        </div>
         <div class="settings-row">
           <span class="settings-label">运行位置</span>
           <div class="button-row">
@@ -3330,83 +3428,87 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 发送到网页：点击预览图后的面板内大图 -->
-    <div v-if="sendPreviewOpen && hasImage" class="preview-overlay" @click.self="sendPreviewOpen = false">
+    <div v-if="sendPreviewOpen && hasImage" class="preview-overlay" @click="onSendPreviewBackdropClick">
       <div class="preview-overlay-card">
         <div class="preview-overlay-top">
           <span class="preview-overlay-meta">{{ imagePlaceholderName || "选区图片" }} · {{ imagePlaceholderWidth }}×{{ imagePlaceholderHeight }}</span>
           <button type="button" class="preview-overlay-close" aria-label="关闭大图" @click="sendPreviewOpen = false">✕</button>
         </div>
         <div class="preview-overlay-stage">
-          <img :src="imagePlaceholderSrc" alt="发送预览大图" class="preview-overlay-img" />
-        </div>
-        <div class="preview-overlay-actions">
-          <button type="button" class="btn btn-primary" :disabled="oneClickSending" @click="sendExistingImage">
-            {{ oneClickSending ? "发送中..." : "重新发送" }}
-          </button>
+          <div class="preview-overlay-figure">
+            <img :src="imagePlaceholderSrc" alt="发送预览大图" class="preview-overlay-img" />
+            <div class="preview-overlay-actions">
+              <button type="button" class="btn btn-primary" :disabled="oneClickSending" @click="sendExistingImage">
+                {{ oneClickSending ? "发送中..." : "重新发送" }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- 从网页接收：点击预览图后的面板内大图与翻页/置入 -->
-    <div v-if="receivePreviewOpen && hasReceivedImage" class="preview-overlay" @click.self="closeReceivePreview">
+    <div v-if="receivePreviewOpen && hasReceivedImage" class="preview-overlay" @click="onReceivePreviewBackdropClick">
       <div class="preview-overlay-card">
         <div class="preview-overlay-top">
           <span class="preview-overlay-meta">{{ receivedImageName }} / {{ receivedImageSize }}</span>
           <button type="button" class="preview-overlay-close" aria-label="关闭大图" @click="closeReceivePreview">✕</button>
         </div>
         <div class="preview-overlay-stage">
-          <img :src="receivedImageSrc" alt="接收图片大图" class="preview-overlay-img" />
-        </div>
-        <div class="preview-overlay-actions receive-nav-actions">
-          <button
-            type="button"
-            class="history-nav-btn"
-            :disabled="currentHistoryIdx === -1"
-            aria-label="首页"
-            title="首页"
-            @click="goToHistoryFirst"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 5v14" /><path d="M19 5 8 12l11 7V5z" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="history-nav-btn"
-            :disabled="currentHistoryIdx === -1"
-            aria-label="上一张"
-            title="上一张"
-            @click="goToHistoryPrev"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 5 7 12l11 7V5z" />
-            </svg>
-          </button>
-          <button type="button" class="btn btn-primary" @click="placeCurrentReceivedImage">置入文档</button>
-          <button
-            type="button"
-            class="history-nav-btn"
-            :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
-            aria-label="下一张"
-            title="下一张"
-            @click="goToHistoryNext"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 5l11 7L6 19V5z" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="history-nav-btn"
-            :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
-            aria-label="末页"
-            title="末页"
-            @click="goToHistoryLast"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 5l11 7L6 19V5z" /><path d="M19 5v14" />
-            </svg>
-          </button>
+          <div class="preview-overlay-figure">
+            <img :src="receivedImageSrc" alt="接收图片大图" class="preview-overlay-img" />
+            <div class="preview-overlay-actions receive-nav-actions">
+              <button
+                type="button"
+                class="history-nav-btn"
+                :disabled="currentHistoryIdx === -1"
+                aria-label="首页"
+                title="首页"
+                @click="goToHistoryFirst"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 5v14" /><path d="M19 5 8 12l11 7V5z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="history-nav-btn"
+                :disabled="currentHistoryIdx === -1"
+                aria-label="上一张"
+                title="上一张"
+                @click="goToHistoryPrev"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 5 7 12l11 7V5z" />
+                </svg>
+              </button>
+              <button type="button" class="btn btn-primary" @click="placeCurrentReceivedImage">置入文档</button>
+              <button
+                type="button"
+                class="history-nav-btn"
+                :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
+                aria-label="下一张"
+                title="下一张"
+                @click="goToHistoryNext"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 5l11 7L6 19V5z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="history-nav-btn"
+                :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
+                aria-label="末页"
+                title="末页"
+                @click="goToHistoryLast"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 5l11 7L6 19V5z" /><path d="M19 5v14" />
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -3496,6 +3598,63 @@ onBeforeUnmount(() => {
 .settings-label {
   color: #8899aa;
   font-size: 12px;
+}
+
+.shortcut-settings-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #2a3040;
+}
+
+.shortcut-settings-row .settings-label {
+  color: #a8b8c8;
+  font-size: 11px;
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #a8b8c8;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.shortcut-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+}
+
+.shortcut-scope {
+  margin-right: 2px;
+  color: #d4dde9;
+  font-weight: 600;
+}
+
+.shortcut-sep {
+  color: #526273;
+}
+
+.shortcut-list kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #3a4452;
+  border-radius: 3px;
+  background: #202631;
+  color: #d4dde9;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.shortcut-note {
+  color: #6f7d8c;
+  font-size: 10px;
 }
 
 .conn-handshake-note {
@@ -4767,12 +4926,27 @@ button.btn-pressed {
   overflow: hidden;
 }
 
+.preview-overlay-figure {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  overflow: hidden;
+}
+
 .preview-overlay-img {
+  flex: 0 1 auto;
+  min-height: 0;
   display: block;
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 100%;
+  /* 给下方按钮和间距留出固定空间，图片再大也不会把按钮挤出面板。 */
+  max-height: calc(100% - 44px);
   object-fit: contain;
   border: 1px solid #3a4558;
   border-radius: 4px;
@@ -4783,6 +4957,7 @@ button.btn-pressed {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 32px;
   gap: 8px;
 }
 
