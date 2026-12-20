@@ -130,6 +130,19 @@ const toggleSection = (key: SectionKey) => {
   } catch { /* ignore */ }
 };
 
+const onSectionHeaderDblClick = (event: MouseEvent) => {
+  const header = event.currentTarget as HTMLElement | null;
+  const key = header?.dataset.sectionKey as SectionKey | undefined;
+  if (!key) return;
+  const target = event.target as Element | null;
+  const button = target?.closest("button");
+  // 日志头部的「顶部 / 底部」按钮有自己的双击行为；折叠箭头允许双击（两次 click + dblclick 净切换一次）。
+  if (button && !button.classList.contains("section-toggle")) return;
+  event.preventDefault();
+  window.getSelection()?.removeAllRanges();
+  toggleSection(key);
+};
+
 const sectionKeys: SectionKey[] = ["bridge", "prep", "manual", "receive", "export", "settings", "log"];
 const allSectionsCollapsed = computed(() => sectionKeys.every((key) => sectionCollapsed.value[key]));
 const toggleAllSections = () => {
@@ -2347,7 +2360,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.83";
+const APP_VERSION = "1.15.84";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2819,7 +2832,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 1: Bridge Service -->
     <div class="section section-bridge">
-      <div class="section-header">
+      <div class="section-header" data-section-key="bridge" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -2890,6 +2903,93 @@ onBeforeUnmount(() => {
               >局域网</button>
             </div>
           </div>
+          <div v-if="lanPairingVisible" class="status-fact status-fact-conn">
+            <span class="fact-key"></span>
+          <div id="status-pairing-slot">
+  <div v-if="lanPairingVisible" class="conn-box">
+            <template v-if="modeSwitchError">
+              <div class="conn-error">
+                {{ modeSwitchError }}（当前仍为{{ bridgeMode === 'lan' ? '局域网' : '本机' }}模式）
+              </div>
+              <div class="button-row conn-recovery">
+                <button
+                  v-if="!bridgeConnected"
+                  class="btn btn-primary btn-sm"
+                  :disabled="bridgeStarting"
+                  @click="startBridge()"
+                >{{ bridgeStarting ? "启动中..." : "启动桥接" }}</button>
+                <button
+                  v-if="bridgeConnected && modeSwitchTarget"
+                  class="btn btn-sm"
+                  @click="retryModeSwitch"
+                >重试{{ modeSwitchTarget === 'lan' ? '切换到局域网' : '切回本机' }}</button>
+                <button
+                  v-if="bridgeConnected"
+                  class="btn btn-sm"
+                  @click="resyncMode"
+                >重新检测</button>
+              </div>
+            </template>
+            <div v-else-if="modeSwitching" class="hint-text">正在切换并重启桥接...</div>
+            <template v-else>
+              <div class="conn-handshake-note annotation">
+                将下面的地址和令牌填入浏览器端油猴脚本的「主机连接」区域，完成双端握手；握手成功后才能互访。
+              </div>
+              <div class="conn-toolbar">
+                <button class="btn btn-sm" @click="copyOneClick">一键复制连接串</button>
+              </div>
+              <div class="conn-row">
+                <span class="conn-label">地址</span>
+                <code class="conn-value">{{ primaryLanUrl || '未检测到局域网地址' }}</code>
+                <button class="btn btn-sm" @click="copyAddress">复制地址</button>
+              </div>
+              <div class="conn-row">
+                <span class="conn-label">令牌</span>
+                <code class="conn-value token-value">
+                  {{ tokenVisible ? (bridgeToken || '未获取到令牌') : '••••••••' }}
+                </code>
+                <span class="conn-actions">
+                  <button
+                    class="btn btn-sm icon-btn"
+                    :title="tokenVisible ? '隐藏令牌' : '显示令牌'"
+                    @click="toggleTokenVisible"
+                  >
+                    <svg v-if="tokenVisible" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                      <line x1="3" y1="3" x2="21" y2="21" />
+                    </svg>
+                  </button>
+                  <button class="btn btn-sm" @click="copyToken">复制令牌</button>
+                </span>
+              </div>
+              <div class="conn-row conn-row-action">
+                <span class="conn-label"></span>
+                <span class="conn-value"></span>
+                <button class="btn btn-sm" :disabled="probeRunning" @click="runProbe">
+                  {{ probeRunning ? '自检中...' : '链路自检' }}
+                </button>
+              </div>
+              <div class="conn-tip annotation">
+                <b>一键方式：</b>点「一键复制连接串」→ B 面板点「一键粘贴连接串」。<br>
+                <b>分填方式：</b>地址贴第一行，令牌贴第二行。
+              </div>
+              <div class="status-row">
+                <span class="status-label">对端：</span>
+                <span v-if="onlinePeer" class="status-value">
+                  {{ onlinePeer.hostname || onlinePeer.ip }} / {{ onlinePeer.ip }} /
+                  {{ Math.max(0, Math.round(onlinePeer.lastSeenMs / 1000)) }} 秒前
+                </span>
+                <span v-else class="status-value dim">暂无在线设备</span>
+              </div>
+            </template>
+          </div>
+          </div>
+          </div>
         </div>
         <div v-if="portConflict" class="bridge-inline-warning">
           <span>{{ portConflict }}。已停止连接，避免把图片发给别的程序；请关闭占用该端口的程序，或改用其他端口。</span>
@@ -2915,7 +3015,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 2: Preparation Area (Send to Web) -->
     <div class="section section-prep">
-      <div class="section-header">
+      <div class="section-header" data-section-key="prep" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -2985,7 +3085,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 4: Manual placement (moved below receive) -->
     <div v-if="manualPanelEnabled" class="section section-manual">
-      <div class="section-header">
+      <div class="section-header" data-section-key="manual" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3040,7 +3140,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 3: Receive from Web -->
     <div class="section section-receive">
-      <div class="section-header">
+      <div class="section-header" data-section-key="receive" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3086,7 +3186,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 5: Export Snapshot -->
     <div v-if="exportPanelEnabled" class="section section-export">
-      <div class="section-header">
+      <div class="section-header" data-section-key="export" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3149,7 +3249,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 6: Settings -->
     <div id="ps-settings-section" class="section section-settings">
-      <div class="section-header">
+      <div class="section-header" data-section-key="settings" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3181,90 +3281,6 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="bridgeMode === 'lan'" class="hint-text lan-mode-note annotation">
           将网页侧插件脚本安装在您局域网中的另一台设备上；本模式下，本机 Photoshop 插件与另一台设备的网页插件可以互访。
-        </div>
-        <div id="settings-pairing-slot">
-<div v-if="lanPairingVisible" class="conn-box">
-          <template v-if="modeSwitchError">
-            <div class="conn-error">
-              {{ modeSwitchError }}（当前仍为{{ bridgeMode === 'lan' ? '局域网' : '本机' }}模式）
-            </div>
-            <div class="button-row conn-recovery">
-              <button
-                v-if="!bridgeConnected"
-                class="btn btn-primary btn-sm"
-                :disabled="bridgeStarting"
-                @click="startBridge()"
-              >{{ bridgeStarting ? "启动中..." : "启动桥接" }}</button>
-              <button
-                v-if="bridgeConnected && modeSwitchTarget"
-                class="btn btn-sm"
-                @click="retryModeSwitch"
-              >重试{{ modeSwitchTarget === 'lan' ? '切换到局域网' : '切回本机' }}</button>
-              <button
-                v-if="bridgeConnected"
-                class="btn btn-sm"
-                @click="resyncMode"
-              >重新检测</button>
-            </div>
-          </template>
-          <div v-else-if="modeSwitching" class="hint-text">正在切换并重启桥接...</div>
-          <template v-else>
-            <div class="conn-handshake-note annotation">
-              将下面的地址和令牌填入浏览器端油猴脚本的「主机连接」区域，完成双端握手；握手成功后才能互访。
-            </div>
-            <div class="conn-toolbar">
-              <button class="btn btn-sm" @click="copyOneClick">一键复制连接串</button>
-            </div>
-            <div class="conn-row">
-              <span class="conn-label">地址</span>
-              <code class="conn-value">{{ primaryLanUrl || '未检测到局域网地址' }}</code>
-              <button class="btn btn-sm" @click="copyAddress">复制地址</button>
-            </div>
-            <div class="conn-row">
-              <span class="conn-label">令牌</span>
-              <code class="conn-value token-value">
-                {{ tokenVisible ? (bridgeToken || '未获取到令牌') : '••••••••' }}
-              </code>
-              <span class="conn-actions">
-                <button
-                  class="btn btn-sm icon-btn"
-                  :title="tokenVisible ? '隐藏令牌' : '显示令牌'"
-                  @click="toggleTokenVisible"
-                >
-                  <svg v-if="tokenVisible" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                  <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
-                    <circle cx="12" cy="12" r="3" />
-                    <line x1="3" y1="3" x2="21" y2="21" />
-                  </svg>
-                </button>
-                <button class="btn btn-sm" @click="copyToken">复制令牌</button>
-              </span>
-            </div>
-            <div class="conn-row conn-row-action">
-              <span class="conn-label"></span>
-              <span class="conn-value"></span>
-              <button class="btn btn-sm" :disabled="probeRunning" @click="runProbe">
-                {{ probeRunning ? '自检中...' : '链路自检' }}
-              </button>
-            </div>
-            <div class="conn-tip annotation">
-              <b>一键方式：</b>点「一键复制连接串」→ B 面板点「一键粘贴连接串」。<br>
-              <b>分填方式：</b>地址贴第一行，令牌贴第二行。
-            </div>
-            <div class="status-row">
-              <span class="status-label">对端：</span>
-              <span v-if="onlinePeer" class="status-value">
-                {{ onlinePeer.hostname || onlinePeer.ip }} / {{ onlinePeer.ip }} /
-                {{ Math.max(0, Math.round(onlinePeer.lastSeenMs / 1000)) }} 秒前
-              </span>
-              <span v-else class="status-value dim">暂无在线设备</span>
-            </div>
-          </template>
-        </div>
         </div>
         <div class="settings-row">
           <span class="settings-label">图片压缩</span>
@@ -3340,7 +3356,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 6: Log -->
     <div v-if="logPanelEnabled" class="section section-log">
-      <div class="section-header log-header">
+      <div class="section-header log-header" data-section-key="log" @dblclick="onSectionHeaderDblClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3575,6 +3591,8 @@ onBeforeUnmount(() => {
   background: #252b36;
   padding: 6px 10px;
   border-bottom: 1px solid #2a3040;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .section-heading {
@@ -3623,8 +3641,8 @@ onBeforeUnmount(() => {
 }
 
 .settings-label {
-  color: #8899aa;
-  font-size: 12px;
+  color: #9bacc0;
+  font-size: 13px;
 }
 
 .shortcut-settings-row {
@@ -3638,23 +3656,23 @@ onBeforeUnmount(() => {
 
 .shortcut-settings-row .settings-label {
   color: #a8b8c8;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .shortcut-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   color: #a8b8c8;
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .shortcut-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px 5px;
+  gap: 4px 6px;
 }
 
 .shortcut-scope {
@@ -3669,19 +3687,51 @@ onBeforeUnmount(() => {
 
 .shortcut-list kbd {
   display: inline-block;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 1px solid #3a4452;
   border-radius: 3px;
   background: #202631;
   color: #d4dde9;
   font-family: inherit;
-  font-size: 10px;
-  line-height: 1.65;
+  font-size: 11px;
+  line-height: 1.7;
 }
 
 .shortcut-note {
   color: #6f7d8c;
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.section-settings .settings-row {
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.section-settings .settings-row.shortcut-settings-row {
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+}
+
+.section-settings .button-row {
+  gap: 8px;
+}
+
+.section-settings .hint-text {
+  margin: 4px 0 6px;
+  color: #7f8fa2;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.section-settings .btn-sm {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.section-settings .section-body > .settings-group-title:first-child {
+  margin-top: 0;
 }
 
 .conn-handshake-note {
@@ -3690,8 +3740,8 @@ onBeforeUnmount(() => {
   border-left: 2px solid #3d8bff;
   background: #1a2028;
   color: #aebdcd;
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .panel-root.simple-mode .annotation {
@@ -3791,7 +3841,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: #a8b8c8;
   cursor: pointer;
   user-select: none;
@@ -3935,7 +3985,7 @@ onBeforeUnmount(() => {
 /* ===== LAN Connection ===== */
 .conn-box {
   margin: 6px 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid #2a3040;
   border-radius: 4px;
   background: #161920;
@@ -3944,13 +3994,13 @@ onBeforeUnmount(() => {
 .conn-toolbar {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .conn-error {
   color: #e05a5a;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.6;
   margin-bottom: 6px;
 }
 
@@ -3962,7 +4012,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 5px 0;
+  margin: 6px 0;
 }
 
 .conn-actions {
@@ -3984,7 +4034,7 @@ onBeforeUnmount(() => {
 
 .conn-label {
   color: #8899aa;
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
   min-width: 32px;
 }
@@ -3992,8 +4042,8 @@ onBeforeUnmount(() => {
 .conn-value {
   flex: 1;
   min-width: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.55;
   color: #7dd3fc;
   word-break: break-all;
   font-family: "Courier New", Consolas, monospace;
@@ -4006,9 +4056,9 @@ onBeforeUnmount(() => {
 
 .conn-tip {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: #8899aa;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .conn-tip b {
@@ -4429,13 +4479,14 @@ button.btn-pressed {
 
 .btn-lg {
   font-size: 13px;
-  padding: 7px 16px;
+  line-height: 1.4;
+  padding: 4px 12px;
 }
 
 .settings-group-title {
-  margin: 10px 0 4px;
-  color: #aebdcd;
-  font-size: 12px;
+  margin: 12px 0 6px;
+  color: #b9c8d7;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
@@ -4606,6 +4657,21 @@ button.btn-pressed {
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+}
+
+.status-fact-conn {
+  padding-top: 0;
+  padding-bottom: 8px;
+}
+
+.status-fact-conn .conn-box {
+  margin: 0;
+}
+
+.status-fact-actions .btn-sm,
+.status-fact-conn .btn-sm {
+  padding: 3px 9px;
+  font-size: 12px;
 }
 
 .bridge-wait-hint {

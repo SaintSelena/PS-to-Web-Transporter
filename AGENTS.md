@@ -33,12 +33,12 @@
 
 1. 在浏览器官方扩展商店安装并启用 **Tampermonkey（篡改猴）**。
 2. 在扩展详情里打开 **「允许运行用户脚本 / Allow User Scripts」**（Ego Lite：`chrome://extensions` → 篡改猴 → 详情 → 允许运行用户脚本；Chrome/Edge 新版如存在该开关也需打开）。
-3. 安装下载的 `PS-to-Web-Transporter-v1.15.83.user.js`（打开文件按 Tampermonkey 提示安装，或 Tampermonkey 管理面板 → 实用工具 → 导入文件）。
+3. 安装下载的 `PS-to-Web-Transporter-v1.15.84.user.js`（打开文件按 Tampermonkey 提示安装，或 Tampermonkey 管理面板 → 实用工具 → 导入文件）。
 4. 打开任意普通 `https://` 网页，确认右侧出现「Web Transporter」面板并显示已连接；完成后告诉我。
 
 ## 4. 安装 / 升级时的硬规则
 
-1. **给普通用户的文件只能来自 GitHub Releases**（`PS-to-Web-Transporter-v1.15.83-plugin.zip` 和 `PS-to-Web-Transporter-v1.15.83.user.js`），不要让用户自己编译；源码压缩包不是安装包。
+1. **给普通用户的文件只能来自 GitHub Releases**（`PS-to-Web-Transporter-v1.15.84-plugin.zip` 和 `PS-to-Web-Transporter-v1.15.84.user.js`），不要让用户自己编译；源码压缩包不是安装包。
 2. ZIP 必须解压成 `<Photoshop安装目录>\Plug-ins\PS-to-Web\manifest.json`；保留 `PS-to-Web` 这一层。安装前请用户保存工作并**完全退出 Photoshop**；未经同意不要强杀 Photoshop 或丢弃未保存文档。
 3. 写入 `C:\Program Files\Adobe\...` 需要管理员权限；权限不足时让用户以管理员解压或选择有写权限的安装位置，不要擅自改系统权限。
 4. 只从官方扩展商店安装 Tampermonkey；只安装本仓库 Release 的用户脚本；不下载第三方“破解/增强”包。
@@ -51,7 +51,7 @@
 | 层 | 检查方法 | 通过标准 |
 |---|---|---|
 | 文件落位 | 检查 `Plug-ins\PS-to-Web\manifest.json`、`index.html`、`bridge-server\server.mjs`、`bridge-server\BridgeLauncher.exe` 是否存在 | 文件齐全且只有一层 `PS-to-Web` |
-| PS 插件与面板 | 请用户在 Photoshop 顶部「增效工具 / Plugins」打开 `PS-to-Web`，点「启动服务」；启动后应显示使用声明，同意后显示版本（如 `v1.15.83`） | 用户确认完整面板可见；首次已同意使用声明；如首启弹权限框，用户已点允许 |
+| PS 插件与面板 | 请用户在 Photoshop 顶部「增效工具 / Plugins」打开 `PS-to-Web`，点「启动服务」；启动后应显示使用声明，同意后显示版本（如 `v1.15.84`） | 用户确认完整面板可见；首次已同意使用声明；如首启弹权限框，用户已点允许 |
 | 桥接身份 | PowerShell：`Invoke-RestMethod http://127.0.0.1:19001/api/health \| ConvertTo-Json -Depth 3` | 返回 `ok: true`、`app: "web-transporter"`、`version` 与安装版本一致、`port: 19001` |
 | 网页端 | 请用户在普通网页查看右侧面板 | 出现 `Web Transporter`、版本与 PS 端一致、显示已连接；无面板时先查「允许运行用户脚本」 |
 | 端到端 | 请用户执行一次：PS 面板导出并发送 → 网页端能看到图；网页面板复制/粘贴发送一张图 → PS 面板日志出现「收到并校验网页图片」和「图片已置入文档」 | 两条方向都有**PS 面板日志或用户目视结果**；只有网页端“已发送”不算成功 |
