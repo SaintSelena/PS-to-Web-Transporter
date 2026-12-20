@@ -2360,7 +2360,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.84";
+const APP_VERSION = "1.15.85";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -3261,10 +3261,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-show="!sectionCollapsed.settings" class="section-body">
-        <div class="settings-group-title">遇到问题</div>
-        <div class="button-row">
+        <div class="settings-row">
+          <span class="settings-label">遇到问题</span>
           <button
-            class="btn btn-primary btn-lg"
+            class="btn btn-primary btn-sm"
             :disabled="diagRunning"
             @pointerdown.left="runBridgeDiagnostics"
             @click="runBridgeDiagnostics"
@@ -3340,7 +3340,11 @@ onBeforeUnmount(() => {
               <span class="shortcut-sep">·</span>
               <span><kbd>Esc</kbd> 退出</span>
             </div>
-            <div class="shortcut-note">仅在插件面板获得键盘焦点时生效。</div>
+            <div class="shortcut-line">
+              <span class="shortcut-scope">鼠标</span>
+              <span>双击区块标题栏：折叠 / 展开当前面板</span>
+            </div>
+            <div class="shortcut-note">键盘快捷键仅在插件面板获得键盘焦点时生效。</div>
           </div>
         </div>
         <div class="settings-row">
@@ -3676,6 +3680,7 @@ onBeforeUnmount(() => {
 }
 
 .shortcut-scope {
+  min-width: 50px;
   margin-right: 2px;
   color: #d4dde9;
   font-weight: 600;
@@ -3728,10 +3733,6 @@ onBeforeUnmount(() => {
 .section-settings .btn-sm {
   padding: 3px 9px;
   font-size: 12px;
-}
-
-.section-settings .section-body > .settings-group-title:first-child {
-  margin-top: 0;
 }
 
 .conn-handshake-note {
@@ -4475,20 +4476,6 @@ button.btn-pressed {
   color: #fcd34d;
   font-size: 11.5px;
   line-height: 1.5;
-}
-
-.btn-lg {
-  font-size: 13px;
-  line-height: 1.4;
-  padding: 4px 12px;
-}
-
-.settings-group-title {
-  margin: 12px 0 6px;
-  color: #b9c8d7;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
 }
 
 .modal-title {
