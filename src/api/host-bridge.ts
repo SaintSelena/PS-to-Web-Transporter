@@ -906,6 +906,8 @@ export interface SelectionExportResult {
 
 export interface ExportSelectionOptions {
   compress?: boolean;
+  /** "current" = only the active layer; "merged" (default) = flattened visible result. */
+  layerMode?: "current" | "merged";
   /** Snapshot export: do not overwrite the system clipboard. */
   skipClipboard?: boolean;
   /** Snapshot export: do not append to the psOut cache. */
@@ -921,6 +923,7 @@ export const exportSelection = async (options: ExportSelectionOptions = {}): Pro
     throw new Error("没有打开的文档，请先在 Photoshop 中打开或新建一个文档");
   }
   let result: SelectionExportResult | null = null;
+  const currentLayerMode = options.layerMode === "current";
 
   await (photoshop as any).core.executeAsModal(async () => {
     const originalDoc = app.activeDocument;
@@ -956,7 +959,17 @@ export const exportSelection = async (options: ExportSelectionOptions = {}): Pro
     const duplicateDoc = await originalDoc.duplicate("wt_temp_export");
 
     try {
-      await duplicateDoc.flatten();
+      if (currentLayerMode) {
+        // 当前图层：只保留活动图层（含组）及其路径，保留透明背景。
+        const target = duplicateDoc.activeLayers?.[0] || null;
+        if (!target) throw new Error("当前没有可导出的图层");
+        const targetPath = findLayerPath(duplicateDoc, Number(target.id));
+        if (!targetPath) throw new Error("无法在临时文档中定位当前图层");
+        await pruneToTarget(duplicateDoc, targetPath, 0);
+      } else {
+        // 合并图层：保持原有行为，复制文档后拼合可见图层。
+        await duplicateDoc.flatten();
+      }
 
       // Ensure 8-bit
       const bpc = Number(duplicateDoc.bitsPerChannel || 8);
@@ -974,6 +987,23 @@ export const exportSelection = async (options: ExportSelectionOptions = {}): Pro
           right: selectionBounds.right,
           bottom: selectionBounds.bottom,
         });
+      }
+
+      if (currentLayerMode) {
+        // 当前图层没有选区时，按图层内容裁掉透明边缘；有选区时也在选区范围内
+        // 去掉透明留白。所有裁剪都发生在临时文档上。
+        try {
+          await (photoshop as any).action.batchPlay([
+            {
+              _obj: "trim",
+              trimBasedOn: { _enum: "trimBasedOn", _value: "transparency" },
+              top: true,
+              left: true,
+              bottom: true,
+              right: true,
+            },
+          ], {});
+        } catch { /* fully opaque or no pixels */ }
       }
 
       // 尺寸策略：

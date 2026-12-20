@@ -94,15 +94,16 @@ const fullPanelVisible = computed(
 
 // ---- Section collapse / display mode ----
 type SectionKey = "bridge" | "prep" | "manual" | "receive" | "export" | "settings" | "log";
-const SECTION_STATE_KEY = "wt_section_collapsed_v1";
-const SIMPLE_MODE_KEY = "wt_simple_mode";
+// v2：随本轮界面精简一起切换默认状态（状态折叠、设置折叠、说明视图默认开启）。
+const SECTION_STATE_KEY = "wt_section_collapsed_v2";
+const SIMPLE_MODE_KEY = "wt_simple_mode_v2";
 const defaultSectionState: Record<SectionKey, boolean> = {
-  bridge: false,
+  bridge: true,
   prep: false,
   manual: false,
   receive: false,
   export: false,
-  settings: false,
+  settings: true,
   log: false,
 };
 const loadSectionState = (): Record<SectionKey, boolean> => {
@@ -114,9 +115,9 @@ const loadSectionState = (): Record<SectionKey, boolean> => {
   }
 };
 const sectionCollapsed = ref<Record<SectionKey, boolean>>(loadSectionState());
-const simpleMode = ref(false);
+const simpleMode = ref(true);
 try {
-  simpleMode.value = localStorage.getItem(SIMPLE_MODE_KEY) === "1";
+  simpleMode.value = localStorage.getItem(SIMPLE_MODE_KEY) !== "0";
 } catch { /* storage unavailable */ }
 
 const toggleSection = (key: SectionKey) => {
@@ -247,6 +248,17 @@ const statusConclusion = computed<{ tone: StatusTone; text: string }>(() => {
   if (bridgePhase.value === "failed") {
     return { tone: "err", text: "桥接启动失败：点「启动桥接」重试；若一直转圈，先「停止桥接」再启动" };
   }
+  return { tone: "err", text: "桥接服务未启动" };
+});
+const compactStatus = computed<{ tone: StatusTone; text: string }>(() => {
+  if (portConflict.value) return { tone: "err", text: "端口被其他程序占用" };
+  if (bridgePhase.value === "starting") return { tone: "wait", text: "正在启动桥接" };
+  if (bridgePhase.value === "running") {
+    return onlinePeer.value
+      ? { tone: "ok", text: "网页已接入，可以传图" }
+      : { tone: "wait", text: "桥接已启动，等待网页接入" };
+  }
+  if (bridgePhase.value === "failed") return { tone: "err", text: "桥接启动失败" };
   return { tone: "err", text: "桥接服务未启动" };
 });
 const statusBridge = computed<{ tone: StatusTone; text: string }>(() => {
@@ -1127,6 +1139,10 @@ const imagePlaceholderSrc = ref("");
 const imagePlaceholderName = ref("");
 const imagePlaceholderWidth = ref(0);
 const imagePlaceholderHeight = ref(0);
+const sendPreviewOpen = ref(false);
+const openSendPreview = () => {
+  if (hasImage.value && imagePlaceholderSrc.value) sendPreviewOpen.value = true;
+};
 
 // 传输前压缩（默认关闭）：勾选后长边缩到 2048；不勾选时按原尺寸，超过体积上限自动兜底压缩
 const COMPRESS_KEY = "wt_compress_before_send";
@@ -1134,6 +1150,19 @@ const compressBeforeSend = ref(false);
 try { compressBeforeSend.value = localStorage.getItem(COMPRESS_KEY) === "1"; } catch {}
 watch(compressBeforeSend, (v) => {
   try { localStorage.setItem(COMPRESS_KEY, v ? "1" : "0"); } catch {}
+});
+
+// 捕获范围：当前图层 / 合并图层。radio 组保证始终有且只有一个值。
+const CAPTURE_LAYER_MODE_KEY = "wt_capture_layer_mode";
+const captureLayerMode = ref<"current" | "merged">("merged");
+try {
+  const savedLayerMode = localStorage.getItem(CAPTURE_LAYER_MODE_KEY);
+  if (savedLayerMode === "current" || savedLayerMode === "merged") {
+    captureLayerMode.value = savedLayerMode;
+  }
+} catch { /* storage unavailable */ }
+watch(captureLayerMode, (v) => {
+  try { localStorage.setItem(CAPTURE_LAYER_MODE_KEY, v); } catch {}
 });
 
 // ---- Selection warning / confirm ----
@@ -1170,7 +1199,11 @@ const checkSelectionThen = (callback: (hasSelection: boolean) => void) => {
 
 const actuallyExportSelection = () => {
   clearSelWarning();
-  postToHost({ type: "wt-export-selection", compress: compressBeforeSend.value });
+  postToHost({
+    type: "wt-export-selection",
+    compress: compressBeforeSend.value,
+    layerMode: captureLayerMode.value,
+  });
   addLog("info", "正在导出选区...");
 };
 
@@ -1189,7 +1222,7 @@ const fetchSelectionImage = () => {
     } else {
       selWarning.value = "⚠ 当前无有效选区，将导出整个文档";
       selConfirmPending.value = true;
-      addLog("warn", "当前无有效选区，再次点击「获取选区」将导出整个文档");
+      addLog("warn", "当前无有效选区，再次点击「捕获并发送」将导出整个文档");
     }
   });
 };
@@ -1198,6 +1231,7 @@ const clearImage = () => {
   hasImage.value = false;
   imagePlaceholderSrc.value = "";
   imagePlaceholderName.value = "";
+  sendPreviewOpen.value = false;
 };
 
 const oneClickSending = ref(false);
@@ -1215,8 +1249,8 @@ const sendCurrentImage = async () => {
     return false;
   }
   if (!hasImage.value || !imagePlaceholderSrc.value) {
-    selWarning.value = "请先获取选区，再发送";
-    addLog("warn", "没有可发送的图片，请先点「获取选区」");
+    selWarning.value = "请先点「捕获并发送」";
+    addLog("warn", "没有可发送的图片，请先点「捕获并发送」");
     return false;
   }
 
@@ -1268,6 +1302,7 @@ const exportAndSend = async () => {
     addLog("error", "桥接未连接，无法发送");
     return;
   }
+  sendPreviewOpen.value = false;
 
   // 无选区时阻断，需二次点击确认（导出整幅文档）
   if (selConfirmPending.value) {
@@ -1277,7 +1312,7 @@ const exportAndSend = async () => {
     const hasSel = await checkSelectionAsync();
     if (!hasSel) {
       selWarning.value = "当前无有效选区，将导出整个文档";
-      addLog("warn", "当前无有效选区，再次点击「获取选区并发送」将导出整个文档");
+      addLog("warn", "当前无有效选区，再次点击「捕获并发送」将导出整个文档");
       selConfirmPending.value = true;
       return;
     }
@@ -1290,7 +1325,11 @@ const exportAndSend = async () => {
     hasImage.value = false;
     imagePlaceholderSrc.value = "";
     addLog("info", "正在导出选区...");
-    postToHost({ type: "wt-export-selection", compress: compressBeforeSend.value });
+    postToHost({
+      type: "wt-export-selection",
+      compress: compressBeforeSend.value,
+      layerMode: captureLayerMode.value,
+    });
 
     const exportResult = await new Promise<boolean>((resolve) => {
       const onExportMsg = (e: MessageEvent) => {
@@ -1331,34 +1370,12 @@ const receivedImageSrc = ref("");
 const receivedImageName = ref("");
 const receivedImageSize = ref("");
 const liveReceivedImage = ref<{ src: string; name: string; size: string } | null>(null);
-
-// ---- Resizable preview height ----
-const RECEIVE_PREVIEW_KEY = "wt_receive_preview_height";
-const receivePreviewHeight = ref(
-  Number((typeof localStorage !== "undefined" && localStorage.getItem(RECEIVE_PREVIEW_KEY)) || 200)
-);
-let resizingPreview = false;
-let resizeStartY = 0;
-let resizeStartH = 0;
-
-const onPreviewResizeStart = (e: MouseEvent) => {
-  resizingPreview = true;
-  resizeStartY = e.clientY;
-  resizeStartH = receivePreviewHeight.value;
-  e.preventDefault();
+const receivePreviewOpen = ref(false);
+const openReceivePreview = () => {
+  if (hasReceivedImage.value && receivedImageSrc.value) receivePreviewOpen.value = true;
 };
-
-const onPreviewResizeMove = (e: MouseEvent) => {
-  if (!resizingPreview) return;
-  const dy = e.clientY - resizeStartY;
-  const newH = Math.max(80, Math.min(600, resizeStartH + dy));
-  receivePreviewHeight.value = newH;
-};
-
-const onPreviewResizeEnd = () => {
-  if (!resizingPreview) return;
-  resizingPreview = false;
-  try { localStorage.setItem(RECEIVE_PREVIEW_KEY, String(receivePreviewHeight.value)); } catch {}
+const closeReceivePreview = () => {
+  receivePreviewOpen.value = false;
 };
 
 // ---- Receive History ----
@@ -1463,22 +1480,22 @@ const cacheClearAllVisible = ref(false);
 const cacheClearAllRunning = ref(false);
 
 // ---- Extension panels / snapshot export ----
-const EXT_MANUAL_KEY = "wt_ext_manual_panel";
-const EXT_EXPORT_KEY = "wt_ext_export_panel";
+const EXT_MANUAL_KEY = "wt_ext_manual_panel_v2";
+const EXT_EXPORT_KEY = "wt_ext_export_panel_v2";
 const SNAPSHOT_DEST_KEY = "wt_snapshot_destination";
 const SNAPSHOT_MERGE_KEY = "wt_snapshot_merge";
-const LOG_PANEL_KEY = "wt_log_panel";
+const LOG_PANEL_KEY = "wt_log_panel_v2";
 const manualPanelEnabled = ref(false);
 const exportPanelEnabled = ref(false);
 const snapshotDestination = ref<"default" | "document">("default");
 const snapshotMerge = ref(false);
-const logPanelEnabled = ref(true);
+const logPanelEnabled = ref(false);
 try {
   manualPanelEnabled.value = localStorage.getItem(EXT_MANUAL_KEY) === "1";
   exportPanelEnabled.value = localStorage.getItem(EXT_EXPORT_KEY) === "1";
   snapshotDestination.value = localStorage.getItem(SNAPSHOT_DEST_KEY) === "document" ? "document" : "default";
   snapshotMerge.value = localStorage.getItem(SNAPSHOT_MERGE_KEY) === "1";
-  logPanelEnabled.value = localStorage.getItem(LOG_PANEL_KEY) !== "0";
+  logPanelEnabled.value = localStorage.getItem(LOG_PANEL_KEY) === "1";
 } catch { /* storage unavailable */ }
 watch(manualPanelEnabled, (v) => { try { localStorage.setItem(EXT_MANUAL_KEY, v ? "1" : "0"); } catch {} });
 watch(exportPanelEnabled, (v) => { try { localStorage.setItem(EXT_EXPORT_KEY, v ? "1" : "0"); } catch {} });
@@ -2173,6 +2190,8 @@ const onHostMessage = (e: MessageEvent) => {
       currentHistoryIdx.value = -1;
       liveReceivedImage.value = null;
       hasReceivedImage.value = false;
+      receivePreviewOpen.value = false;
+      sendPreviewOpen.value = false;
       receivedImageSrc.value = "";
       receivedImageName.value = "";
       receivedImageSize.value = "";
@@ -2226,7 +2245,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.80";
+const APP_VERSION = "1.15.81";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2521,10 +2540,6 @@ onMounted(() => {
   };
   document.addEventListener("visibilitychange", onPanelVisible);
   window.addEventListener("focus", onPanelVisible);
-  // Preview resize handlers
-  document.addEventListener("mousemove", onPreviewResizeMove);
-  document.addEventListener("mouseup", onPreviewResizeEnd);
-
   // 只有点击宿主面板的「启动服务」后才会创建本 WebView。进入后直接进入启动服务页，
   // 由它负责权限提示、超时重试与健康检查；完整面板的轮询等真正进入面板后才启动。
   void startupStartService();
@@ -2544,8 +2559,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", flashPressedButton, true);
   document.removeEventListener("visibilitychange", onPanelVisible);
   window.removeEventListener("focus", onPanelVisible);
-  document.removeEventListener("mousemove", onPreviewResizeMove);
-  document.removeEventListener("mouseup", onPreviewResizeEnd);
 });
 </script>
 
@@ -2692,7 +2705,7 @@ onBeforeUnmount(() => {
 
     <div class="top-toolbar">
       <button class="btn btn-sm" @click="toggleSimpleView">
-        {{ simpleMode ? "新手视图" : "简洁视图" }}
+        {{ simpleMode ? "说明视图" : "简洁视图" }}
       </button>
       <button class="btn btn-sm" @click="toggleAllSections">
         {{ allSectionsCollapsed ? "展开全部" : "折叠全部" }}
@@ -2711,6 +2724,9 @@ onBeforeUnmount(() => {
           ><span class="section-chevron"></span></button>
           <span class="section-title">状态</span>
         </div>
+        <span v-if="sectionCollapsed.bridge" class="status-compact" :class="'tone-' + compactStatus.tone">
+          {{ compactStatus.text }}
+        </span>
       </div>
       <div v-show="!sectionCollapsed.bridge" class="section-body">
         <div class="status-version">v{{ APP_VERSION }}</div>
@@ -2767,49 +2783,52 @@ onBeforeUnmount(() => {
           <span class="section-title">发送到网页</span>
         </div>
       </div>
-      <div v-show="!sectionCollapsed.prep" class="section-body">
-        <div class="field-row">
-          <span class="field-label">图片：</span>
-          <span v-if="!hasImage" class="field-value dim">（无图片）</span>
-          <span v-else class="field-value">{{ imagePlaceholderName || "选区图片" }}</span>
+      <div v-show="!sectionCollapsed.prep" class="section-body prep-body">
+        <div v-if="hasImage" class="send-preview-wrap">
+          <div class="image-preview-area">
+            <img
+              :src="imagePlaceholderSrc"
+              alt="捕获预览"
+              class="image-preview"
+              title="点击查看大图"
+              @click="openSendPreview"
+            />
+            <button class="image-clear-btn" @click="clearImage" title="清除图像">✕</button>
+          </div>
+          <div class="preview-hint">{{ imagePlaceholderName || "选区图片" }} · 点击预览图查看大图</div>
         </div>
+        <div v-else class="hint-text">尚无捕获图片</div>
 
-        <div
-          v-if="hasImage"
-          class="image-preview-area"
-        >
-          <img
-            :src="imagePlaceholderSrc"
-            alt="选区预览"
-            class="image-preview"
-          />
-          <button class="image-clear-btn" @click="clearImage" title="清除图像">✕</button>
-        </div>
-
-        <div class="button-row">
+        <div class="button-row send-action-row">
           <button
             class="btn btn-primary"
             :disabled="oneClickSending"
             @click="exportAndSend"
           >
-            {{ oneClickSending ? "处理中..." : selConfirmPending ? "再次点击确认获取并发送" : "获取选区并发送" }}
+            {{ oneClickSending ? "处理中..." : selConfirmPending ? "再次点击确认捕获并发送" : "捕获并发送" }}
           </button>
         </div>
-        <div class="button-row">
-          <button
-            class="btn btn-secondary"
-            :disabled="oneClickSending"
-            @click="fetchSelectionImage()"
-          >
-            {{ selConfirmPending ? "再次点击确认获取" : "获取选区" }}
-          </button>
-          <button
-            class="btn btn-secondary"
-            :disabled="oneClickSending"
-            @click="sendExistingImage"
-          >
-            发送
-          </button>
+        <div class="capture-mode-row" role="radiogroup" aria-label="捕获范围">
+          <label class="capture-mode-option">
+            <input
+              v-model="captureLayerMode"
+              type="radio"
+              name="wt-capture-layer-mode"
+              value="current"
+              :disabled="oneClickSending"
+            />
+            <span>当前图层</span>
+          </label>
+          <label class="capture-mode-option">
+            <input
+              v-model="captureLayerMode"
+              type="radio"
+              name="wt-capture-layer-mode"
+              value="merged"
+              :disabled="oneClickSending"
+            />
+            <span>合并图层</span>
+          </label>
         </div>
         <div v-if="selWarning" class="send-warning">{{ selWarning }}</div>
 
@@ -2888,7 +2907,7 @@ onBeforeUnmount(() => {
           <span class="section-title">从网页接收</span>
         </div>
       </div>
-      <div v-show="!sectionCollapsed.receive" class="section-body">
+      <div v-show="!sectionCollapsed.receive" class="section-body receive-body">
         <div class="status-row">
           <span class="status-label">状态：</span>
           <span
@@ -2897,35 +2916,20 @@ onBeforeUnmount(() => {
           ></span>
           <span class="status-value">{{ captureStatusText }}</span>
         </div>
-        <div
-          v-if="hasReceivedImage"
-          class="receive-preview-container"
-          :style="{ height: receivePreviewHeight + 'px' }"
-        >
-          <img :src="receivedImageSrc" alt="接收到的图片" class="receive-preview-img" />
-          <span class="image-clear-hint">{{ receivedImageName }} / {{ receivedImageSize }}</span>
+        <div v-if="hasReceivedImage" class="receive-preview-wrap">
+          <img
+            :src="receivedImageSrc"
+            alt="接收到的图片"
+            class="receive-preview-img"
+            title="点击查看大图"
+            @click="openReceivePreview"
+          />
+          <div class="preview-hint">{{ receivedImageName }} / {{ receivedImageSize }} · 点击预览图查看大图</div>
         </div>
         <div v-else class="hint-text">等待网页端发送图片...</div>
         <div v-if="receiveError" class="receive-error">{{ receiveError }}</div>
-        <div v-if="hasReceivedImage" class="receive-resize-handle" @mousedown="onPreviewResizeStart">
-          <div class="receive-resize-grip"></div>
-        </div>
-
-        <!-- Pagination -->
-        <div v-if="receiveHistory.length" class="pagination-row">
-          <button class="btn btn-sm" :disabled="currentHistoryIdx === -1" @click="goToHistoryFirst">首页</button>
-          <button class="btn btn-sm" :disabled="currentHistoryIdx === -1" @click="goToHistoryPrev">上一张</button>
-          <button class="btn btn-sm" :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1" @click="goToHistoryNext">下一张</button>
-          <button class="btn btn-sm" :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1" @click="goToHistoryLast">末页</button>
-          <button v-if="currentHistoryIdx >= 0" class="btn btn-sm" @click="returnToLiveImage">返回当前</button>
-        </div>
-
-        <!-- Place button -->
         <div v-if="receivedImagePendingManual" class="send-warning">
-          自动置入已取消；请确认图片后手动点「置入文档」。
-        </div>
-        <div v-if="hasReceivedImage" class="button-row">
-          <button class="btn btn-secondary" @click="placeCurrentReceivedImage">置入文档</button>
+          自动置入已取消；点开预览图后可手动置入文档。
         </div>
 
         <div class="temp-info">
@@ -3321,6 +3325,88 @@ onBeforeUnmount(() => {
           </button>
           <button class="btn" :disabled="!diagChecks.length" @click="copyDiagnostics">复制结果</button>
           <button class="btn" @click="closeDiagnostics">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 发送到网页：点击预览图后的面板内大图 -->
+    <div v-if="sendPreviewOpen && hasImage" class="preview-overlay" @click.self="sendPreviewOpen = false">
+      <div class="preview-overlay-card">
+        <div class="preview-overlay-top">
+          <span class="preview-overlay-meta">{{ imagePlaceholderName || "选区图片" }} · {{ imagePlaceholderWidth }}×{{ imagePlaceholderHeight }}</span>
+          <button type="button" class="preview-overlay-close" aria-label="关闭大图" @click="sendPreviewOpen = false">✕</button>
+        </div>
+        <div class="preview-overlay-stage">
+          <img :src="imagePlaceholderSrc" alt="发送预览大图" class="preview-overlay-img" />
+        </div>
+        <div class="preview-overlay-actions">
+          <button type="button" class="btn btn-primary" :disabled="oneClickSending" @click="sendExistingImage">
+            {{ oneClickSending ? "发送中..." : "重新发送" }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 从网页接收：点击预览图后的面板内大图与翻页/置入 -->
+    <div v-if="receivePreviewOpen && hasReceivedImage" class="preview-overlay" @click.self="closeReceivePreview">
+      <div class="preview-overlay-card">
+        <div class="preview-overlay-top">
+          <span class="preview-overlay-meta">{{ receivedImageName }} / {{ receivedImageSize }}</span>
+          <button type="button" class="preview-overlay-close" aria-label="关闭大图" @click="closeReceivePreview">✕</button>
+        </div>
+        <div class="preview-overlay-stage">
+          <img :src="receivedImageSrc" alt="接收图片大图" class="preview-overlay-img" />
+        </div>
+        <div class="preview-overlay-actions receive-nav-actions">
+          <button
+            type="button"
+            class="history-nav-btn"
+            :disabled="currentHistoryIdx === -1"
+            aria-label="首页"
+            title="首页"
+            @click="goToHistoryFirst"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 5v14" /><path d="M19 5 8 12l11 7V5z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="history-nav-btn"
+            :disabled="currentHistoryIdx === -1"
+            aria-label="上一张"
+            title="上一张"
+            @click="goToHistoryPrev"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 5 7 12l11 7V5z" />
+            </svg>
+          </button>
+          <button type="button" class="btn btn-primary" @click="placeCurrentReceivedImage">置入文档</button>
+          <button
+            type="button"
+            class="history-nav-btn"
+            :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
+            aria-label="下一张"
+            title="下一张"
+            @click="goToHistoryNext"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 5l11 7L6 19V5z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="history-nav-btn"
+            :disabled="receiveHistory.length === 0 || currentHistoryIdx >= receiveHistory.length - 1"
+            aria-label="末页"
+            title="末页"
+            @click="goToHistoryLast"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 5l11 7L6 19V5z" /><path d="M19 5v14" />
+            </svg>
+          </button>
         </div>
       </div>
     </div>
@@ -4487,6 +4573,250 @@ button.btn-pressed {
   font-size: 12px;
   line-height: 1.8;
   text-align: left;
+}
+
+/* ===== 发送/接收：居中、预览限制与面板内大图 ===== */
+.section-prep > .section-body,
+.section-receive > .section-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.section-prep .section-body .button-row,
+.section-receive .section-body .button-row {
+  justify-content: center;
+  width: 100%;
+}
+
+.section-prep .field-row,
+.section-receive .status-row,
+.section-prep .temp-info,
+.section-receive .temp-info {
+  justify-content: center;
+  text-align: center;
+}
+
+.section-prep .send-warning,
+.section-receive .send-warning,
+.section-receive .receive-error {
+  text-align: center;
+}
+
+.send-preview-wrap,
+.receive-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.image-preview,
+.receive-preview-img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 240px;
+  max-height: 240px;
+  object-fit: contain;
+  border: 1px solid #3a4558;
+  border-radius: 4px;
+  cursor: zoom-in;
+}
+
+.receive-preview-img {
+  margin: 0 auto;
+}
+
+.preview-hint {
+  max-width: 260px;
+  color: #7f8a97;
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.send-action-row .btn {
+  min-width: 160px;
+  padding: 6px 16px;
+  font-size: 13px;
+}
+
+.capture-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 2px;
+  color: #a8b8c8;
+  font-size: 12px;
+}
+
+.capture-mode-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.capture-mode-option input {
+  margin: 0;
+  cursor: pointer;
+}
+
+.status-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-left: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.status-compact::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-compact.tone-ok { color: #86efac; }
+.status-compact.tone-wait { color: #fcd34d; }
+.status-compact.tone-err { color: #fca5a5; }
+.status-compact.tone-muted { color: #9aa3ad; }
+
+.preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: flex;
+  box-sizing: border-box;
+  padding: 6px;
+  overflow: hidden;
+  background: rgba(8, 10, 14, 0.96);
+}
+
+.preview-overlay-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #2c3440;
+  border-radius: 8px;
+  background: #14171c;
+}
+
+.preview-overlay-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.preview-overlay-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8794a3;
+  font-size: 10px;
+}
+
+.preview-overlay-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #4a5668;
+  border-radius: 4px;
+  background: #252b36;
+  color: #c0ccd8;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.preview-overlay-close:hover {
+  background: #343d4b;
+  color: #fff;
+}
+
+.preview-overlay-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.preview-overlay-img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border: 1px solid #3a4558;
+  border-radius: 4px;
+}
+
+.preview-overlay-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.receive-nav-actions {
+  gap: 10px;
+}
+
+.history-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid #5a4327;
+  border-radius: 5px;
+  background: #2a2015;
+  color: #f0a35e;
+  cursor: pointer;
+}
+
+.history-nav-btn:hover:not(:disabled) {
+  background: #3a2b1c;
+  border-color: #9a7340;
+  color: #ffd39a;
+}
+
+.history-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.history-nav-btn svg {
+  display: block;
 }
 
 </style>

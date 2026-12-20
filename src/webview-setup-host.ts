@@ -184,7 +184,10 @@ const handleWebviewMessage = async (e: MessageEvent) => {
     case "wt-export-selection": {
       console.log("[host] 开始导出选区...");
       try {
-        const capture = await exportSelection({ compress: Boolean((msg as any).compress) });
+        const capture = await exportSelection({
+          compress: Boolean((msg as any).compress),
+          layerMode: (msg as any).layerMode === "current" ? "current" : "merged",
+        });
         console.log("[host] 选区导出成功: 尺寸=" + capture.width + "x" + capture.height + ", base64长度=" + capture.base64.length);
         // Compute actual PNG file size from base64 (4 chars ≈ 3 bytes)
         const exportBytes = Math.round(capture.base64.length * 3 / 4);
