@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Web Transporter
 // @namespace    photoshop-to-web-transporter
-// @version      1.15.76
+// @version      1.15.77
 // @description  纯手动搬运工具 - 网页侧面板。PS 选区导出 ↔ 网页下载拦截/右键发送。
 // @author       PS to Web Transporter
 // @match        *://*/*
@@ -28,7 +28,7 @@
   // ---- Constants ----
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:19001";
   const BRIDGE_PORT_CANDIDATES = [19001, 19002, 19003, 19004, 19005];
-  const SCRIPT_VERSION = "1.15.76";
+  const SCRIPT_VERSION = "1.15.77";
   const USAGE_NOTICE_KEY = "wt_usage_notice_v1";
   const USAGE_TEXT = [
     "Web Transporter 使用声明（摘要，完整条款见安装包 docs/USAGE_STATEMENT.md）",
@@ -1283,7 +1283,9 @@
             bodyError = String(body?.error || "");
           } catch {}
           const loopbackOnly = reason === "loopback_only" || bodyError === "loopback_only";
-          if (!loopbackOnly) handleAuthFailure(res.status);
+          // 本机模式下端口对面如果只是别的程序（401/403），不能当成 LAN 令牌错误
+          // 并停掉健康轮询，否则后面的备用端口自动发现就永远不会再发生。
+          if (!loopbackOnly && isRemoteLanMode()) handleAuthFailure(res.status);
           const label = loopbackOnly
             ? "该功能仅在本机可用 (403)"
             : (res.status === 401 ? "未提供令牌 (401)" : "令牌错误 (403)") +
@@ -1627,7 +1629,11 @@
     const discovered = await discoverLocalBridgeUrl();
     if (!discovered) return false;
     state.bridgeUrl = discovered;
+    state.authFailed = false;
+    setConnectionError("");
     setPortConflict("");
+    // 401/403 曾让轮询停在旧端口；发现备用端口后要把健康轮询重新拉起来。
+    if (!healthPollTimer) startBridgePolling();
     return true;
   };
 
@@ -4656,6 +4662,11 @@
     setInterval(async () => {
       if (state.bridgeConnected) return;
       try {
+        // 健康轮询可能因旧端口返回 401/403 而停过；这里也主动找一次备用端口。
+        if (await adoptDiscoveredLocalBridge()) {
+          void checkBridgeHealth();
+          return;
+        }
         const occupied = await probePortOccupied();
         setPortConflict(occupied);
       } catch {}

@@ -2226,7 +2226,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.76";
+const APP_VERSION = "1.15.77";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2588,6 +2588,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="startupPhase === 'port_conflict'">
+        <div class="startup-error">{{ startupErrorText || "端口被其他程序占用" }}</div>
         <button class="startup-btn" type="button" :disabled="startupSwitchBusy" @click="startupSwitchPort">
           {{ startupSwitchBusy ? "切换中…" : "切换端口" }}
         </button>
@@ -2595,7 +2596,6 @@ onBeforeUnmount(() => {
           <button class="startup-link" type="button" @click="startupRetry">重新检测</button>
           <button class="startup-link" type="button" @click="startupToggleHelp('port')">查看处理方法</button>
         </div>
-        <div class="startup-error">{{ startupErrorText || "端口被其他程序占用" }}</div>
         <div v-if="startupHelpKind === 'port'" class="startup-help">
           关闭其他正在使用此端口的程序，然后点「重新检测」。
         </div>
@@ -2603,6 +2603,7 @@ onBeforeUnmount(() => {
 
       <template v-else-if="startupPhase === 'switched'">
         <button class="startup-btn" type="button" @click="startupRetry">启动服务</button>
+        <div class="startup-hint">请点击按钮。</div>
       </template>
 
       <template v-else-if="startupPhase === 'node_missing'">
@@ -4445,6 +4446,12 @@ button.btn-pressed {
   color: #f87171;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.startup-hint {
+  color: #8794a3;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .startup-links {

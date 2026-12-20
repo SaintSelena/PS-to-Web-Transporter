@@ -102,6 +102,7 @@ onBeforeUnmount(() => {
       >
         {{ webviewBootStatus === "loading" ? "服务启动中…" : webviewBootStatus === "failed" ? "重试加载" : "启动服务" }}
       </button>
+      <p v-if="webviewBootStatus === 'idle'" class="host-start-hint">请点击按钮。</p>
     </div>
   </main>
   <main v-else-if="!webviewUI" class="fallback-shell">
@@ -170,5 +171,10 @@ onBeforeUnmount(() => {
 .webview-host-placeholder p,
 .fallback-shell p {
   margin: 0;
+}
+
+.host-start-hint {
+  color: #8794a3;
+  font-size: 11px;
 }
 </style>
