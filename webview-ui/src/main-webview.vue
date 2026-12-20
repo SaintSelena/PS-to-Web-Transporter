@@ -2226,7 +2226,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.77";
+const APP_VERSION = "1.15.78";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -4449,9 +4449,9 @@ button.btn-pressed {
 }
 
 .startup-hint {
-  color: #8794a3;
-  font-size: 11px;
-  line-height: 1.5;
+  color: #f0c36d;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .startup-links {

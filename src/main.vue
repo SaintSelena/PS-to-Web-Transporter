@@ -148,17 +148,27 @@ onBeforeUnmount(() => {
 }
 
 .load-panel-button {
-  padding: 6px 14px;
-  border: 1px solid #3d8bff;
-  border-radius: 4px;
-  background: #1f5fbf;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 176px;
+  max-width: 100%;
+  padding: 9px 18px;
+  border: 1px solid #1a6aaa;
+  border-radius: 5px;
+  background: #1a5a8a;
   color: #fff;
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
   cursor: pointer;
 }
 
 .load-panel-button:hover {
-  background: #2a72d8;
+  background: #1f6a9a;
+  border-color: #2a7aba;
 }
 
 .load-panel-button:disabled {
@@ -174,7 +184,8 @@ onBeforeUnmount(() => {
 }
 
 .host-start-hint {
-  color: #8794a3;
-  font-size: 11px;
+  color: #f0c36d;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

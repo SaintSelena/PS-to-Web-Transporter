@@ -41,7 +41,8 @@ interface UXPHTMLWebViewElement extends HTMLElement {
   postMessage: (msg: any) => void;
 }
 
-const WEBVIEW_LOAD_TIMEOUT_MS = 10000;
+// UDT Reload 后 WebView2 首次导航偶尔会超过 10 秒；放宽到 20 秒减少假超时。
+const WEBVIEW_LOAD_TIMEOUT_MS = 20000;
 
 let webviewElement: UXPHTMLWebViewElement | null = null;
 let webviewHostCleanupFns: Array<() => void> = [];
@@ -537,7 +538,6 @@ export const webviewInitHost = (): Promise<void> => {
       import.meta.env.VITE_BOLT_MODE === "dev"
         ? `http://localhost:${import.meta.env.VITE_BOLT_WEBVIEW_PORT}/?page=main`
         : "plugin:/webview-ui/main.html";
-    webview.src = origin;
 
     const appElement = document.getElementById("app")!;
     webview = appElement.appendChild(webview) as UXPHTMLWebViewElement;
@@ -665,6 +665,8 @@ export const webviewInitHost = (): Promise<void> => {
     pushWebviewHostCleanup(() => {
       webview.removeEventListener("loadstop", onLoadStop);
     });
+    // 等 loadstop 监听器挂好后再导航，避免 UDT Reload 时错过首次加载事件。
+    webview.src = origin;
   });
 };
 
