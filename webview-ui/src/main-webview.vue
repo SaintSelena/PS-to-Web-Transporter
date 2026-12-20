@@ -22,7 +22,11 @@ const postToHost = (msg: any): void => {
 };
 
 // ---- Bridge Constants ----
-const BRIDGE_URL = "http://127.0.0.1:19001";
+const BRIDGE_PORT_CANDIDATES = [19001, 19002, 19003, 19004, 19005] as const;
+const DEFAULT_BRIDGE_PORT = BRIDGE_PORT_CANDIDATES[0];
+const bridgePort = ref<number>(DEFAULT_BRIDGE_PORT);
+const getBridgeUrl = () => "http://127.0.0.1:" + bridgePort.value;
+const BRIDGE_PROTOCOL_VERSION = 1;
 const CONSUMER_KEY = "ps-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 
 // ---- 使用声明（首次使用必须同意，否则不能进入面板） ----
@@ -36,8 +40,6 @@ const acceptUsage = () => {
   usageAccepted.value = true;
   try { localStorage.setItem(USAGE_ACCEPT_KEY, "1"); } catch {}
   postToHost({ type: "wt-usage-accept" });
-  // 同意后才允许自动启动桥接
-  window.setTimeout(() => { void startBridge(true); }, 0);
 };
 const openUsageStatement = () => { usageModalVisible.value = true; };
 const closeUsageStatement = () => { usageModalVisible.value = false; };
@@ -63,6 +65,32 @@ watch(bridgeConnected, (connected) => {
     postToHost({ type: "wt-focus-panel" });
   }
 });
+
+// ---- 启动服务（bootstrap）----
+// 打开面板后先只显示启动服务页；服务健康后才进入使用声明门 / 完整面板。
+type StartupPhase =
+  | "starting"
+  | "timeout"
+  | "port_conflict"
+  | "switched"
+  | "node_missing"
+  | "component_missing"
+  | "version_mismatch"
+  | "error";
+const startupPhase = ref<StartupPhase>("starting");
+const startupCompleted = ref(false);
+const startupHelpVisible = ref(false);
+const startupHelpKind = ref<"" | "popup" | "port" | "permission">("");
+const startupSwitchBusy = ref(false);
+const startupErrorText = ref("");
+let startupAttempt = 0;
+let startupPollTimer: ReturnType<typeof setInterval> | null = null;
+let startupHelpTimer: ReturnType<typeof setTimeout> | null = null;
+let startupTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let startupPollBusy = false;
+const fullPanelVisible = computed(
+  () => startupCompleted.value && usageLoaded.value && usageAccepted.value,
+);
 
 // ---- Section collapse / display mode ----
 type SectionKey = "bridge" | "prep" | "manual" | "receive" | "export" | "settings" | "log";
@@ -206,7 +234,7 @@ const bridgePhase = computed<"off" | "starting" | "running" | "failed">(() => {
 });
 const statusConclusion = computed<{ tone: StatusTone; text: string }>(() => {
   if (portConflict.value) {
-    return { tone: "err", text: "端口 19001 被其他程序占用" };
+    return { tone: "err", text: "端口被其他程序占用" };
   }
   if (bridgePhase.value === "starting") {
     return { tone: "wait", text: "正在启动桥接，请在 PS 弹窗点「允许」" };
@@ -224,10 +252,10 @@ const statusConclusion = computed<{ tone: StatusTone; text: string }>(() => {
 const statusBridge = computed<{ tone: StatusTone; text: string }>(() => {
   const lan = bridgeMode.value === "lan";
   if (bridgePhase.value === "running") {
-    return { tone: "ok", text: "● 运行中 · 端口 19001 · " + (lan ? "局域网开放" : "仅本机") };
+    return { tone: "ok", text: "● 运行中 · " + (lan ? "局域网开放" : "仅本机") };
   }
   if (bridgePhase.value === "starting") {
-    return { tone: "wait", text: "◔ 启动中 · 端口 19001" };
+  return { tone: "wait", text: "◔ 启动中" };
   }
   if (bridgePhase.value === "failed") {
     return { tone: "err", text: "✕ 未运行 · 上次启动失败" };
@@ -516,7 +544,7 @@ const runProbe = async () => {
 };
 
 const bridgeFetch = async (apiPath: string, options: RequestInit = {}, maxRetries = 1) => {
-  const url = BRIDGE_URL + apiPath;
+    const url = getBridgeUrl() + apiPath;
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -550,19 +578,19 @@ const detectPortConflict = async (): Promise<string> => {
     }
   };
   try {
-    const res = await probe(BRIDGE_URL + "/api/health", "cors");
+    const res = await probe(getBridgeUrl() + "/api/health", "cors");
     const text = await res.text();
     let json: any = null;
     try { json = JSON.parse(text); } catch {}
     if (json && json.app === "web-transporter") return "";
-    return "端口 " + (json?.port || 19001) + " 被其他程序占用（对面不是 Web Transporter）";
+    return "端口 " + (json?.port || bridgePort.value) + " 被其他程序占用（对面不是 Web Transporter）";
   } catch {
     // 普通请求失败有两种可能：端口没人（连接被拒），或对面不返回 CORS 头。
     // 用 no-cors 再探一次：能连上说明有程序在监听，但绝不是本软件
     // （本软件始终返回 Access-Control-Allow-Origin）。
     try {
-      await probe(BRIDGE_URL + "/", "no-cors");
-      return "端口 19001 被其他程序占用（对面不是 Web Transporter）";
+      await probe(getBridgeUrl() + "/", "no-cors");
+      return "端口 " + bridgePort.value + " 被其他程序占用（对面不是 Web Transporter）";
     } catch {
       return "";
     }
@@ -591,7 +619,7 @@ const checkBridgeHealth = async (): Promise<boolean> => {
         bridgeStartError.value = "";
         bridgeWaitHint.value = "";
         if (waitPermissionTimer) { clearTimeout(waitPermissionTimer); waitPermissionTimer = null; }
-        addLog("success", "桥接已连接 (端口 " + (data.port || 19001) + "，模式 " + (data.mode === "lan" ? "局域网" : "本机") + ")");
+        addLog("success", "桥接已连接 (端口 " + (data.port || bridgePort.value) + "，模式 " + (data.mode === "lan" ? "局域网" : "本机") + ")");
         bridgeConnectedAt = Date.now();
         logVersionOnce();
         bridgeStarting.value = false;
@@ -606,7 +634,7 @@ const checkBridgeHealth = async (): Promise<boolean> => {
     }
     return bridgeConnected.value;
   } catch (err) {
-    const occupied = (err as any)?.code === "PORT_OCCUPIED" ? "端口 19001 被其他程序占用（对面不是 Web Transporter）" : await detectPortConflict();
+    const occupied = (err as any)?.code === "PORT_OCCUPIED" ? "端口 " + bridgePort.value + " 被其他程序占用（对面不是 Web Transporter）" : await detectPortConflict();
     if (occupied) {
       if (portConflict.value !== occupied) {
         portConflict.value = occupied;
@@ -933,7 +961,7 @@ let startInFlight = false;
 const startBridge = async (auto = false) => {
   if (startInFlight || bridgeStarting.value || bridgeConnected.value) return;
   if (portConflict.value) {
-    addLog("warn", "端口 19001 被其他程序占用，暂不启动桥接；请先关闭占用程序。");
+    addLog("warn", "端口 " + bridgePort.value + " 被其他程序占用，暂不启动桥接；请先关闭占用程序。");
     return;
   }
   startInFlight = true;
@@ -1039,7 +1067,7 @@ const runBridgeDiagnostics = async () => {
         health.status = healthy ? "ok" : "warn";
         health.detail = healthy
           ? "桥接已响应，面板连接正常。"
-          : "未检测到桥接响应。可能未启动、端口 19001 被占用，或被权限/安全软件拦截。";
+      : "未检测到桥接响应。可能未启动、端口 " + bridgePort.value + " 被占用，或被权限/安全软件拦截。";
       }
       checks.sort((a: any, b: any) => {
         const ia = DIAG_ORDER.indexOf(String(a.id || ""));
@@ -1082,7 +1110,7 @@ const stopBridge = () => {
   if (diagVisible.value) closeDiagnostics();
   addLog("info", "正在停止桥接...");
   // Direct HTTP shutdown
-  fetch(`${BRIDGE_URL}/api/shutdown`, { method: "POST", keepalive: true })
+      fetch(`${getBridgeUrl()}/api/shutdown`, { method: "POST", keepalive: true })
     .then(() => addLog("success", "桥接已停止"))
     // 已经停了/连接先断时请求会失败，这不是错误
     .catch(() => addLog("info", "桥接已停止（连接已提前断开）"));
@@ -1581,6 +1609,8 @@ const HOST_REPLY_TYPES = new Set([
   "wt-cache-all-cleared",
   "wt-snapshot-result",
   "wt-snapshot-folder-result",
+  "wt-bridge-port-result",
+  "wt-set-bridge-port-result",
 ]);
 
 const cacheCategoryLabel = (category: string): string =>
@@ -2042,6 +2072,14 @@ const onHostMessage = (e: MessageEvent) => {
       }
       // 用户已经停止/已连上时，旧的结果直接丢弃，避免"重启成功了又冒上一次的失败"
       if (!bridgeStarting.value) break;
+      if (!startupCompleted.value) {
+        const startupReason = result.error || msg.error || "未知原因";
+        clearStartupTimers();
+        bridgeStarting.value = false;
+        addLog("error", "桥接启动失败：" + startupReason);
+        void handleStartupLaunchFailure(startupReason);
+        break;
+      }
       if (bridgeStartTimer) { clearTimeout(bridgeStartTimer); bridgeStartTimer = null; }
       bridgeStarting.value = false;
       bridgeWaitHint.value = "";
@@ -2188,13 +2226,275 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.75";
+const APP_VERSION = "1.15.76";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
   versionLogged = true;
   addLog("info", "Web Transporter PS 面板 v" + APP_VERSION);
 };
+
+// ---- 启动服务：bootstrap 状态机 ----
+const isValidBridgePort = (value: unknown): boolean =>
+  BRIDGE_PORT_CANDIDATES.includes(Number(value) as any);
+
+const clearStartupTimers = () => {
+  if (startupPollTimer) { clearInterval(startupPollTimer); startupPollTimer = null; }
+  if (startupHelpTimer) { clearTimeout(startupHelpTimer); startupHelpTimer = null; }
+  if (startupTimeoutTimer) { clearTimeout(startupTimeoutTimer); startupTimeoutTimer = null; }
+};
+
+const loadBridgePortFromHost = async (): Promise<void> => {
+  try {
+    const res = await awaitHost("wt-get-bridge-port", {}, "wt-bridge-port-result", 1500);
+    if (res && res.ok !== false && isValidBridgePort(res.port)) {
+      bridgePort.value = Number(res.port);
+    }
+  } catch { /* keep current port */ }
+};
+
+const probeStartupHealth = async (): Promise<
+  { state: "ok" | "mismatch" | "none"; data?: any }
+> => {
+  try {
+    const res = await fetch(getBridgeUrl() + "/api/health", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return { state: "none" };
+    const data = await res.json().catch(() => ({}));
+    if (!data || data.ok !== true || data.app !== "web-transporter") return { state: "none" };
+    if (data.protocol !== BRIDGE_PROTOCOL_VERSION || (data.version && data.version !== APP_VERSION)) {
+      return { state: "mismatch", data };
+    }
+    return { state: "ok", data };
+  } catch {
+    return { state: "none" };
+  }
+};
+
+const completeStartup = (data: any) => {
+  if (startupCompleted.value) return;
+  startupCompleted.value = true;
+  clearStartupTimers();
+  bridgeConnected.value = true;
+  bridgeStarting.value = false;
+  bridgeStartError.value = "";
+  bridgeWaitHint.value = "";
+  portConflict.value = "";
+  bridgeConnectedAt = Date.now();
+  addLog(
+    "success",
+    "桥接已连接 (端口 " + (data?.port || bridgePort.value) + "，模式 " + (data?.mode === "lan" ? "局域网" : "本机") + ")",
+  );
+  logVersionOnce();
+  void loadConnectionInfo();
+};
+
+const classifyStartupFailure = async (): Promise<"node_missing" | "component_missing" | ""> => {
+  try {
+    const res = await awaitHost("wt-run-bridge-diagnostics", {}, "wt-bridge-diagnostics-result", 8000);
+    const checks = Array.isArray(res?.result?.checks) ? res.result.checks : [];
+    const isError = (id: string) => checks.some((c: any) => c.id === id && c.status === "error");
+    if (isError("node")) return "node_missing";
+    if (["bundle", "bridgeDir", "launcher", "server"].some(isError)) return "component_missing";
+  } catch { /* fall through */ }
+  return "";
+};
+
+const handleStartupLaunchFailure = async (_reason: string) => {
+  const attemptAt = startupAttempt;
+  const classified = await classifyStartupFailure();
+  if (startupCompleted.value || attemptAt !== startupAttempt) return;
+  clearStartupTimers();
+  bridgeStarting.value = false;
+  if (classified) {
+    startupPhase.value = classified;
+  } else {
+    startupErrorText.value = "启动没有完成，请再次点击重新启动服务";
+    startupPhase.value = "error";
+  }
+};
+
+const startupPollHealth = async () => {
+  if (startupCompleted.value || startupPollBusy) return;
+  startupPollBusy = true;
+  try {
+    const result = await probeStartupHealth();
+    if (startupCompleted.value) return;
+    if (result.state === "ok") {
+      completeStartup(result.data);
+    } else if (result.state === "mismatch") {
+      clearStartupTimers();
+      bridgeStarting.value = false;
+      startupPhase.value = "version_mismatch";
+    }
+  } finally {
+    startupPollBusy = false;
+  }
+};
+
+const onStartupTimeout = (attemptAt: number) => {
+  if (attemptAt !== startupAttempt || startupCompleted.value) return;
+  if (startupPhase.value !== "starting") return;
+  // 15 秒时先恢复重试按钮；具体缺 Node / 组件不完整的提示可以稍后再补上。
+  startupPhase.value = "timeout";
+  bridgeStarting.value = false;
+  void classifyStartupFailure().then((classified) => {
+    if (!classified || startupCompleted.value || attemptAt !== startupAttempt) return;
+    clearStartupTimers();
+    bridgeStarting.value = false;
+    startupPhase.value = classified;
+  });
+};
+
+const startupStartService = async () => {
+  const attemptAt = ++startupAttempt;
+  clearStartupTimers();
+  startupPhase.value = "starting";
+  startupHelpVisible.value = false;
+  startupHelpKind.value = "";
+  startupSwitchBusy.value = false;
+  startupErrorText.value = "";
+  bridgeStartError.value = "";
+  bridgeWaitHint.value = "";
+  bridgeStarting.value = true;
+  portConflict.value = "";
+  bridgeConnected.value = false;
+
+  await loadBridgePortFromHost();
+  if (attemptAt !== startupAttempt) return;
+
+  const pre = await probeStartupHealth();
+  if (attemptAt !== startupAttempt) return;
+  if (pre.state === "ok") { completeStartup(pre.data); return; }
+  if (pre.state === "mismatch") {
+    clearStartupTimers();
+    bridgeStarting.value = false;
+    startupPhase.value = "version_mismatch";
+    return;
+  }
+
+  const conflict = await detectPortConflict();
+  if (attemptAt !== startupAttempt) return;
+  if (conflict) {
+    portConflict.value = conflict;
+    bridgeStarting.value = false;
+    startupPhase.value = "port_conflict";
+    return;
+  }
+
+  // 启动服务页自己的健康轮询；完整面板的轮询等进入面板后才启动。
+  startupPollTimer = setInterval(() => { void startupPollHealth(); }, 800);
+  postToHost({ type: "wt-launch-bridge" });
+  startupHelpTimer = setTimeout(() => {
+    if (!startupCompleted.value) startupHelpVisible.value = true;
+  }, 8000);
+  startupTimeoutTimer = setTimeout(() => { void onStartupTimeout(attemptAt); }, 15000);
+};
+
+const startupRetry = () => {
+  if (startupSwitchBusy.value) return;
+  void startupStartService();
+};
+
+const probeCandidatePort = async (port: number): Promise<"free" | "ours" | "other"> => {
+  const base = "http://127.0.0.1:" + port;
+  try {
+    const res = await fetch(base + "/api/health", { cache: "no-store", signal: AbortSignal.timeout(1200) });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data && data.app === "web-transporter") return "ours";
+      return "other";
+    }
+    return "other";
+  } catch {
+    try {
+      await fetch(base + "/", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(800) });
+      return "other";
+    } catch {
+      return "free";
+    }
+  }
+};
+
+const startupSwitchPort = async () => {
+  if (startupSwitchBusy.value) return;
+  startupSwitchBusy.value = true;
+  try {
+    const candidates = BRIDGE_PORT_CANDIDATES.filter((p) => p !== bridgePort.value);
+    let chosen = 0;
+    for (const candidate of candidates) {
+      const status = await probeCandidatePort(candidate);
+      if (status === "free" || status === "ours") { chosen = candidate; break; }
+    }
+    if (!chosen) {
+      startupErrorText.value = "没有可用的备用端口";
+      return;
+    }
+    const res = await awaitHost("wt-set-bridge-port", { port: chosen }, "wt-set-bridge-port-result", 2500);
+    if (!res || res.ok === false) {
+      startupErrorText.value = "切换端口没有成功，请再试一次";
+      return;
+    }
+    bridgePort.value = chosen;
+    portConflict.value = "";
+    bridgeStartError.value = "";
+    startupErrorText.value = "";
+    startupPhase.value = "switched";
+  } finally {
+    startupSwitchBusy.value = false;
+  }
+};
+
+const startupOpenUrl = (url: string) => {
+  postToHost({ type: "wt-open-url", url });
+};
+
+const startupRestartVersionMismatch = async () => {
+  try {
+    await fetch(getBridgeUrl() + "/api/shutdown", {
+      method: "POST",
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch { /* old service may already be gone */ }
+  await sleep(500);
+  await startupStartService();
+};
+
+const startupToggleHelp = (kind: "popup" | "port" | "permission") => {
+  startupHelpKind.value = startupHelpKind.value === kind ? "" : kind;
+};
+
+let panelRuntimeStarted = false;
+const startPanelRuntime = () => {
+  if (panelRuntimeStarted || !fullPanelVisible.value) return;
+  panelRuntimeStarted = true;
+  startPolling();
+  requestCacheStats();
+  loadConnectionInfo();
+  peersTimer = setInterval(pollPeers, 5000);
+  // 常驻端口身份探测：即使桥接没启动，也能发现当前端口被别的程序占用
+  portProbeTimer = setInterval(async () => {
+    if (bridgeConnected.value) return;
+    const occupied = await detectPortConflict();
+    if (occupied) {
+      if (portConflict.value !== occupied) {
+        portConflict.value = occupied;
+        bridgeWaitHint.value = "";
+        addLog("error", occupied + "。已停止连接，避免把图片发给别的程序；请关闭占用该端口的程序或改用其他端口。");
+      }
+    } else if (portConflict.value) {
+      portConflict.value = "";
+    }
+  }, 4000);
+  postPsPresence();
+  presenceTimer = setInterval(postPsPresence, 5000);
+};
+
+watch(fullPanelVisible, (visible) => {
+  if (visible) startPanelRuntime();
+});
 
 onMounted(() => {
   addLog("info", "面板已加载");
@@ -2224,50 +2524,10 @@ onMounted(() => {
   // Preview resize handlers
   document.addEventListener("mousemove", onPreviewResizeMove);
   document.addEventListener("mouseup", onPreviewResizeEnd);
-  // WebView2 只会在面板真正显示/用户移入后创建；此时才允许自动启动桥接。
-  autoStartTimer = setTimeout(async () => {
-    autoStartTimer = null;
-    if (!usageAccepted.value) return; // 未同意使用声明前不启动
-    const conflict = await detectPortConflict();
-    if (conflict) {
-      portConflict.value = conflict;
-      addLog("error", conflict + "。已停止连接，避免把图片发给别的程序；请关闭占用该端口的程序或改用其他端口。");
-      return;
-    }
-    const healthy = await checkBridgeHealth();
-    if (healthy) {
-      startPolling();
-      return;
-    }
-    if (bridgeConnected.value) return;
-    if (document.visibilityState === "hidden") return;
-    if (window.innerWidth < 200 || window.innerHeight < 150) return;
-    await startBridge(true);
-  }, 1200);
 
-  // 拉取三类缓存统计（宿主会在 loadstop 时也主动推一次）
-  requestCacheStats();
-
-  // 局域网模式信息 + 对端状态
-  loadConnectionInfo();
-  peersTimer = setInterval(pollPeers, 5000);
-
-  // 常驻端口身份探测：即使桥接没启动，也能发现 19001 被别的程序占用
-  portProbeTimer = setInterval(async () => {
-    if (bridgeConnected.value) return;
-    const occupied = await detectPortConflict();
-    if (occupied) {
-      if (portConflict.value !== occupied) {
-        portConflict.value = occupied;
-        bridgeWaitHint.value = "";
-        addLog("error", occupied + "。已停止连接，避免把图片发给别的程序；请关闭占用该端口的程序或改用其他端口。");
-      }
-    } else if (portConflict.value) {
-      portConflict.value = "";
-    }
-  }, 4000);
-  postPsPresence();
-  presenceTimer = setInterval(postPsPresence, 5000);
+  // 只有点击宿主面板的「启动服务」后才会创建本 WebView。进入后直接进入启动服务页，
+  // 由它负责权限提示、超时重试与健康检查；完整面板的轮询等真正进入面板后才启动。
+  void startupStartService();
 });
 
 onBeforeUnmount(() => {
@@ -2279,6 +2539,7 @@ onBeforeUnmount(() => {
   if (peersTimer) { clearInterval(peersTimer); peersTimer = null; }
   if (portProbeTimer) { clearInterval(portProbeTimer); portProbeTimer = null; }
   if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
+  clearStartupTimers();
   window.removeEventListener("message", onHostMessage);
   document.removeEventListener("pointerdown", flashPressedButton, true);
   document.removeEventListener("visibilitychange", onPanelVisible);
@@ -2289,23 +2550,144 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="panel-root" :class="{ 'simple-mode': simpleMode, 'bridge-offline': !bridgeConnected }">
-
-    <!-- 首次使用：必须阅读并同意才能进入面板 -->
-    <div v-if="usageLoaded && !usageAccepted" class="usage-gate">
-      <div class="usage-gate-card">
-        <div class="usage-gate-title">{{ USAGE_STATEMENT_TITLE }}</div>
-        <div class="usage-gate-version">版本 {{ USAGE_STATEMENT_VERSION }}</div>
-        <div class="usage-gate-body">{{ USAGE_STATEMENT_TEXT }}</div>
-        <label class="usage-consent-line">
-          <input v-model="usageChecked" type="checkbox" />
-          <span>{{ USAGE_CONSENT_LABEL }}</span>
-        </label>
-        <button class="btn btn-primary usage-gate-btn" :disabled="!usageChecked" @click="acceptUsage">
-          确认并开始
+  <!-- 启动服务：完整面板之前只显示这一步需要的内容 -->
+  <div v-if="!startupCompleted || !usageLoaded" class="startup-root">
+    <div class="startup-content">
+      <template v-if="startupPhase === 'starting'">
+        <button class="startup-btn startup-btn-disabled" type="button" disabled>
+          <span class="startup-spinner"></span>服务启动中…
         </button>
+        <div class="startup-warn">
+          <div>请留意弹窗</div>
+          <div>点击「允许」或「运行」</div>
+        </div>
+        <button v-if="startupHelpVisible" class="startup-link" type="button" @click="startupToggleHelp('popup')">没有看到弹窗？</button>
+        <div v-if="startupHelpKind === 'popup'" class="startup-help">
+          <div>1. 点任务栏里的 Photoshop 图标，看看是否藏着权限窗口。</div>
+          <div>2. 或按 Alt+Tab 查找「安全警告」窗口。</div>
+          <div>3. 如果刚才点了取消，请点「重新启动服务」。</div>
+        </div>
+      </template>
+
+      <template v-else-if="startupPhase === 'timeout'">
+        <button class="startup-btn" type="button" @click="startupRetry">重新启动服务</button>
+        <div class="startup-warn">
+          <div>服务还没有启动</div>
+          <div>请重新点击启动服务</div>
+          <div>并在随后出现的提示中点击「允许」或「运行」</div>
+        </div>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="startupToggleHelp('popup')">没有看到弹窗？</button>
+          <button class="startup-link" type="button" @click="runBridgeDiagnostics">还是不行？查看排查</button>
+        </div>
+        <div v-if="startupHelpKind === 'popup'" class="startup-help">
+          <div>1. 点任务栏里的 Photoshop 图标，看看是否藏着权限窗口。</div>
+          <div>2. 或按 Alt+Tab 查找「安全警告」窗口。</div>
+          <div>3. 如果刚才点了取消，请点「重新启动服务」。</div>
+        </div>
+      </template>
+
+      <template v-else-if="startupPhase === 'port_conflict'">
+        <button class="startup-btn" type="button" :disabled="startupSwitchBusy" @click="startupSwitchPort">
+          {{ startupSwitchBusy ? "切换中…" : "切换端口" }}
+        </button>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="startupRetry">重新检测</button>
+          <button class="startup-link" type="button" @click="startupToggleHelp('port')">查看处理方法</button>
+        </div>
+        <div class="startup-error">{{ startupErrorText || "端口被其他程序占用" }}</div>
+        <div v-if="startupHelpKind === 'port'" class="startup-help">
+          关闭其他正在使用此端口的程序，然后点「重新检测」。
+        </div>
+      </template>
+
+      <template v-else-if="startupPhase === 'switched'">
+        <button class="startup-btn" type="button" @click="startupRetry">启动服务</button>
+      </template>
+
+      <template v-else-if="startupPhase === 'node_missing'">
+        <button class="startup-btn" type="button" @click="startupOpenUrl('https://nodejs.org/en/download')">
+          打开 Node.js 下载页
+        </button>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="startupRetry">我已安装，重新检测</button>
+        </div>
+        <div class="startup-error">请安装 Node.js LTS 后重试</div>
+      </template>
+
+      <template v-else-if="startupPhase === 'component_missing'">
+        <button class="startup-btn" type="button" @click="startupOpenUrl('https://github.com/SaintSelena/PS-to-Web-Transporter/releases/latest')">
+          重新下载安装包
+        </button>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="startupRetry">重新检测</button>
+        </div>
+        <div class="startup-error">请重新下载安装包，解压后覆盖安装</div>
+      </template>
+
+      <template v-else-if="startupPhase === 'version_mismatch'">
+        <button class="startup-btn" type="button" @click="startupRestartVersionMismatch">重新启动服务</button>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="runBridgeDiagnostics">查看排查</button>
+        </div>
+        <div class="startup-error">检测到不同版本的服务，请重新启动服务</div>
+      </template>
+
+      <template v-else>
+        <button class="startup-btn" type="button" @click="startupRetry">重新启动服务</button>
+        <div class="startup-links">
+          <button class="startup-link" type="button" @click="runBridgeDiagnostics">查看排查</button>
+          <button class="startup-link" type="button" @click="startupToggleHelp('permission')">为什么需要这个权限？</button>
+        </div>
+        <div class="startup-error">{{ startupErrorText || "启动没有完成" }}</div>
+        <div v-if="startupHelpKind === 'permission'" class="startup-help">
+          Windows / Photoshop 需要你确认后，插件才能启动本地传图服务。
+        </div>
+      </template>
+    </div>
+
+    <div v-if="diagVisible" class="modal-backdrop">
+      <div class="modal-card diag-modal">
+        <div class="modal-title">排查结果</div>
+        <div class="modal-body diag-modal-body">
+          <div v-if="diagRunning" class="hint-text">正在排查...</div>
+          <div v-else>
+            <div v-if="diagError" class="conn-error">{{ diagError }}</div>
+            <div v-for="check in diagChecks" :key="check.id" class="diag-item" :class="'diag-' + check.status">
+              <span class="diag-status">{{ check.status === 'ok' ? '✓' : check.status === 'error' ? '✕' : check.status === 'warn' ? '!' : 'i' }}</span>
+              <div class="diag-text">
+                <div class="diag-label">{{ check.label }}</div>
+                <div class="diag-detail">{{ check.detail }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="button-row modal-actions">
+          <button class="btn" :disabled="diagRunning" @click="runBridgeDiagnostics">重新排查</button>
+          <button class="btn" :disabled="!diagChecks.length" @click="copyDiagnostics">复制结果</button>
+          <button class="btn" @click="closeDiagnostics">关闭</button>
+        </div>
       </div>
     </div>
+  </div>
+
+  <!-- 服务启动成功后、进入完整面板之前：同意使用声明 -->
+  <div v-else-if="!usageAccepted" class="usage-gate">
+    <div class="usage-gate-card">
+      <div class="usage-gate-title">{{ USAGE_STATEMENT_TITLE }}</div>
+      <div class="usage-gate-version">版本 {{ USAGE_STATEMENT_VERSION }}</div>
+      <div class="usage-gate-body">{{ USAGE_STATEMENT_TEXT }}</div>
+      <label class="usage-consent-line">
+        <input v-model="usageChecked" type="checkbox" />
+        <span>{{ USAGE_CONSENT_LABEL }}</span>
+      </label>
+      <button class="btn btn-primary usage-gate-btn" :disabled="!usageChecked" @click="acceptUsage">
+        同意并开始使用
+      </button>
+    </div>
+  </div>
+
+  <div v-else class="panel-root" :class="{ 'simple-mode': simpleMode, 'bridge-offline': !bridgeConnected }">
 
     <div class="top-toolbar">
       <button class="btn btn-sm" @click="toggleSimpleView">
@@ -3981,6 +4363,123 @@ button.btn-pressed {
   color: #fde9ae;
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* ===== 启动服务（bootstrap）===== */
+.startup-root {
+  min-height: 100vh;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px 18px;
+  background: #1a1d23;
+  color: #d4dde9;
+}
+
+.startup-content {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.startup-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 176px;
+  max-width: 100%;
+  padding: 9px 18px;
+  border: 1px solid #1a6aaa;
+  border-radius: 5px;
+  background: #1a5a8a;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.startup-btn:hover:not(:disabled) {
+  background: #1f6a9a;
+  border-color: #2a7aba;
+}
+
+.startup-btn:disabled,
+.startup-btn-disabled {
+  background: #3a424d;
+  border-color: #4a5563;
+  color: #9aa7b3;
+  cursor: default;
+}
+
+.startup-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #aebdca;
+  border-radius: 50%;
+  animation: startup-spin 0.9s linear infinite;
+}
+
+@keyframes startup-spin {
+  to { transform: rotate(360deg); }
+}
+
+.startup-warn {
+  color: #f0c36d;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.startup-error {
+  max-width: 330px;
+  color: #f87171;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.startup-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+}
+
+.startup-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #6cb6ff;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.startup-link:hover {
+  color: #9bceff;
+}
+
+.startup-help {
+  max-width: 340px;
+  padding: 9px 11px;
+  border: 1px solid #313c49;
+  border-radius: 6px;
+  background: #202631;
+  color: #9fb1c4;
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: left;
 }
 
 </style>

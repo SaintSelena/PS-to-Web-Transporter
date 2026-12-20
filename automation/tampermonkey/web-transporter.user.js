@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Web Transporter
 // @namespace    photoshop-to-web-transporter
-// @version      1.15.75
+// @version      1.15.76
 // @description  纯手动搬运工具 - 网页侧面板。PS 选区导出 ↔ 网页下载拦截/右键发送。
 // @author       PS to Web Transporter
 // @match        *://*/*
@@ -27,7 +27,8 @@
 
   // ---- Constants ----
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:19001";
-  const SCRIPT_VERSION = "1.15.75";
+  const BRIDGE_PORT_CANDIDATES = [19001, 19002, 19003, 19004, 19005];
+  const SCRIPT_VERSION = "1.15.76";
   const USAGE_NOTICE_KEY = "wt_usage_notice_v1";
   const USAGE_TEXT = [
     "Web Transporter 使用声明（摘要，完整条款见安装包 docs/USAGE_STATEMENT.md）",
@@ -1590,6 +1591,46 @@
     startBridgePolling();
   };
 
+  const probeHealthAtUrl = (baseUrl) =>
+    new Promise((resolve) => {
+      GM_xmlhttpRequest({
+        method: "GET",
+        url: baseUrl + "/api/health",
+        timeout: 1200,
+        onload: (res) => {
+          let j = null;
+          try { j = JSON.parse(res.responseText || "{}"); } catch {}
+          resolve(j && j.app === "web-transporter" ? j : null);
+        },
+        onerror: () => resolve(null),
+        ontimeout: () => resolve(null),
+      });
+    });
+
+  // PS 面板在端口冲突后可能手动切到备用端口。本机模式下自动探测候选端口，
+  // 找到本软件的桥接后更新当前地址；LAN 模式保持用户配置的地址不动。
+  const discoverLocalBridgeUrl = async () => {
+    if (state.lanEnabled && !isLocalBridgeUrl(getBridgeUrl())) return "";
+    const current = getBridgeUrl();
+    const candidates = BRIDGE_PORT_CANDIDATES
+      .map((port) => "http://127.0.0.1:" + port)
+      .filter((url) => url !== current);
+    const results = await Promise.all(candidates.map(async (url) => ({
+      url,
+      health: await probeHealthAtUrl(url),
+    })));
+    const found = results.find((item) => item.health);
+    return found ? found.url : "";
+  };
+
+  const adoptDiscoveredLocalBridge = async () => {
+    const discovered = await discoverLocalBridgeUrl();
+    if (!discovered) return false;
+    state.bridgeUrl = discovered;
+    setPortConflict("");
+    return true;
+  };
+
   const probePortOccupied = () =>
     new Promise((resolve) => {
       GM_xmlhttpRequest({
@@ -1599,7 +1640,10 @@
         onload: (res) => {
           let j = null;
           try { j = JSON.parse(res.responseText || "{}"); } catch {}
-          resolve(j && j.app === "web-transporter" ? "" : "端口 19001 被其他程序占用（对面不是 Web Transporter）");
+          const port = (() => {
+            try { return new URL(getBridgeUrl()).port || "19001"; } catch { return "19001"; }
+          })();
+          resolve(j && j.app === "web-transporter" ? "" : "端口 " + port + " 被其他程序占用（对面不是 Web Transporter）");
         },
         onerror: () => resolve(""),
         ontimeout: () => resolve(""),
@@ -1630,6 +1674,9 @@
       const data = await bridgeFetch("/api/health");
       // 身份校验：对面必须是本软件，否则视为端口被占用，绝不发送图片
       if (data && data.ok && data.app !== "web-transporter") {
+        if (await adoptDiscoveredLocalBridge()) {
+          return checkBridgeHealth();
+        }
         setPortConflict("端口 " + (data.port || 19001) + " 被其他程序占用（对面不是 Web Transporter）");
         state.bridgeConnected = false;
         healthFailCount = 0;
@@ -1667,6 +1714,9 @@
       // 不能只在"连接状态变化"时刷新（否则要手动刷新网页才更新）。
       refreshSendToPSArea();
     } catch (err) {
+      if (await adoptDiscoveredLocalBridge()) {
+        return checkBridgeHealth();
+      }
       const occupied = await probePortOccupied();
       if (occupied) {
         state.bridgeConnected = false;

@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { photoshop } from "./globals";
 
 const webviewUI = import.meta.env.VITE_BOLT_WEBVIEW_UI === "true";
-const webviewBootStatus = ref<"loading" | "ready" | "failed">(
-  webviewUI ? "loading" : "ready",
+const webviewBootStatus = ref<"idle" | "loading" | "ready" | "failed">(
+  webviewUI ? "idle" : "ready",
 );
 const webviewBootMessage = ref("");
 let booted = false;
@@ -13,24 +12,17 @@ let booting = false;
 const webviewPlaceholderText = computed(() => {
   if (webviewBootStatus.value === "failed") {
     return webviewBootMessage.value
-      ? `面板加载失败：${webviewBootMessage.value}`
-      : "面板加载失败，请重载插件后重试。";
+      ? `面板没有加载成功：${webviewBootMessage.value}`
+      : "面板没有加载成功，请重试。";
   }
-  return "面板已显示。打开文档后移入鼠标会自动加载，也可点击「加载面板」手动加载。";
+  return "";
 });
 
-const panelHasDocument = (): boolean => {
-  try {
-    return ((photoshop as any).app?.documents?.length ?? 0) > 0;
-  } catch {
-    return false;
-  }
-};
-
-const bootWebview = (force = false) => {
+const bootWebview = () => {
   if (booted || booting || !webviewUI) return;
-  if (!force && !panelHasDocument()) return;
   booting = true;
+  webviewBootStatus.value = "loading";
+  webviewBootMessage.value = "";
   window.setTimeout(() => {
     void import("./webview-setup-host")
       .then(({ webviewInitHost }) => webviewInitHost())
@@ -98,19 +90,17 @@ onBeforeUnmount(() => {
   <main
     v-if="webviewUI && webviewBootStatus !== 'ready'"
     class="webview-host-shell"
-    @pointerenter="bootWebview()"
-    @pointermove="bootWebview()"
-    @click="bootWebview()"
   >
     <div class="webview-host-placeholder">
-      <p>{{ webviewPlaceholderText }}</p>
+      <p v-if="webviewBootStatus === 'failed'">{{ webviewPlaceholderText }}</p>
       <button
-        v-if="webviewBootStatus === 'loading'"
-        class="load-panel-button"
+        v-if="webviewBootStatus === 'idle' || webviewBootStatus === 'loading' || webviewBootStatus === 'failed'"
+        class="load-panel-button startup-host-button"
         type="button"
-        @click="bootWebview(true)"
+        :disabled="webviewBootStatus === 'loading'"
+        @click="bootWebview()"
       >
-        加载面板
+        {{ webviewBootStatus === "loading" ? "服务启动中…" : webviewBootStatus === "failed" ? "重试加载" : "启动服务" }}
       </button>
     </div>
   </main>
@@ -168,6 +158,13 @@ onBeforeUnmount(() => {
 
 .load-panel-button:hover {
   background: #2a72d8;
+}
+
+.load-panel-button:disabled {
+  background: #3a424d;
+  border-color: #4a5563;
+  color: #9aa7b3;
+  cursor: default;
 }
 
 .webview-host-placeholder p,

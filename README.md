@@ -5,7 +5,7 @@
 
 A local, manual-only bridge between Photoshop and web-based image tools on Windows.
 
-> 当前公开版本：**v1.15.75**（2026-12-18 首次公开）
+> 当前公开版本：**v1.15.76**（2026-12-18 首次公开）
 
 ---
 
@@ -29,8 +29,8 @@ A local, manual-only bridge between Photoshop and web-based image tools on Windo
 
 | 下载文件 | 用途 | 怎么用 |
 |---|---|---|
-| `PS-to-Web-Transporter-v1.15.75-plugin.zip` | **Photoshop 插件**（已包含本地桥接和启动器） | 退出 Photoshop → 解压到 Photoshop 安装目录的 `Plug-ins` 文件夹 → 重启 Photoshop |
-| `PS-to-Web-Transporter-v1.15.75.user.js` | **网页端脚本**（Tampermonkey 用户脚本） | 浏览器安装 Tampermonkey 后，导入这个脚本文件 |
+| `PS-to-Web-Transporter-v1.15.76-plugin.zip` | **Photoshop 插件**（已包含本地桥接和启动器） | 退出 Photoshop → 解压到 Photoshop 安装目录的 `Plug-ins` 文件夹 → 重启 Photoshop |
+| `PS-to-Web-Transporter-v1.15.76.user.js` | **网页端脚本**（Tampermonkey 用户脚本） | 浏览器安装 Tampermonkey 后，导入这个脚本文件 |
 | `SHA256SUMS.txt` | 两个文件的校验值（可选） | 用于确认下载完整，普通用户不校验也能用 |
 
 > 两个文件版本号必须一致；压缩包里的 `PS-to-Web` 文件夹必须保留，不要只把 `manifest.json` 拖进 `Plug-ins`。
@@ -38,11 +38,11 @@ A local, manual-only bridge between Photoshop and web-based image tools on Windo
 
 ### 三步快速安装
 
-1. **装 PS 端**：完全退出 Photoshop。把 `PS-to-Web-Transporter-v1.15.75-plugin.zip` 解压到 Photoshop 的 `Plug-ins` 目录，最终应存在：
+1. **装 PS 端**：完全退出 Photoshop。把 `PS-to-Web-Transporter-v1.15.76-plugin.zip` 解压到 Photoshop 的 `Plug-ins` 目录，最终应存在：
    `C:\Program Files\Adobe\Adobe Photoshop 2026\Plug-ins\PS-to-Web\manifest.json`
    （您的 Photoshop 版本或安装盘不同时，用对应目录替换前面部分。）然后重启 Photoshop。
-2. **装浏览器端**：在 Chrome / Edge 等 Chromium 浏览器（也包括 Ego Lite 等同类浏览器）中安装 **Tampermonkey（篡改猴）** 扩展；然后把 `PS-to-Web-Transporter-v1.15.75.user.js` 导入 Tampermonkey。部分新版浏览器还需要在扩展详情里打开 **「允许运行用户脚本 / Allow User Scripts」**。
-3. **配对使用**：Photoshop 顶部菜单「增效工具 / Plugins」→「PS-to-Web」打开面板，首次使用请阅读并同意使用声明；面板会自动启动本地桥接（首次可能弹出权限确认，请点允许）。随后浏览器打开任意普通网页，右侧应出现 **Web Transporter** 网页面板并显示已连接。
+2. **装浏览器端**：在 Chrome / Edge 等 Chromium 浏览器（也包括 Ego Lite 等同类浏览器）中安装 **Tampermonkey（篡改猴）** 扩展；然后把 `PS-to-Web-Transporter-v1.15.76.user.js` 导入 Tampermonkey。部分新版浏览器还需要在扩展详情里打开 **「允许运行用户脚本 / Allow User Scripts」**。
+3. **配对使用**：Photoshop 顶部菜单「增效工具 / Plugins」→「PS-to-Web」打开面板，点面板里的 **「启动服务」**；首次启动本地桥接时留意弹窗并点「允许 / 运行」。服务启动成功后，阅读并同意使用声明，再进入完整面板。随后浏览器打开任意普通网页，右侧应出现 **Web Transporter** 网页面板并显示已连接。
 
 不会操作、需要看截图一步步做：请看 **[图文使用说明](docs/使用说明-图片版.md)**（推荐新手）。
 更简洁的文字清单、Ego Lite 特殊开关、更新与卸载见：[安装与升级指南（文字版）](docs/INSTALL.md)。

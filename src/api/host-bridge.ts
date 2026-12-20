@@ -40,7 +40,18 @@ const sendDiagnostic = (level: DiagnosticLevel, ...args: any[]): void => {
     try { _diagCallback(level, message); } catch { /* best-effort */ }
   }
 };
-const BRIDGE_URL = "http://127.0.0.1:19001";
+const DEFAULT_BRIDGE_PORT = 19001;
+const BRIDGE_PORT_FILE = "bridge-port.json";
+const BRIDGE_PORT_CANDIDATES = [19001, 19002, 19003, 19004, 19005];
+let bridgePort = DEFAULT_BRIDGE_PORT;
+let bridgePortLoaded = false;
+
+const isValidBridgePort = (value: unknown): value is number => {
+  const port = Number(value);
+  return Number.isInteger(port) && BRIDGE_PORT_CANDIDATES.includes(port);
+};
+
+const getBridgeBaseUrl = (): string => `http://127.0.0.1:${bridgePort}`;
 
 // ============================================================================
 // Cache Management
@@ -129,6 +140,58 @@ export const writeUsageAccepted = async (): Promise<boolean> => {
     const text = JSON.stringify({ accepted: true, at: Date.now(), version: 1 });
     await file.write(text, { format: (uxp as any)?.storage?.formats?.utf8 || 0 });
     return true;
+  } catch {
+    return false;
+  }
+};
+
+// ---- 桥接端口（可选备用端口 19002–19005）----
+// 端口配置放在插件数据目录的 bridge-port.json。BridgeLauncher.exe 会从同一个
+// UXP PluginData 目录读取它（只用于 19001 被其他程序占用时手动切换端口）。
+export const readBridgePort = async (): Promise<number> => {
+  if (bridgePortLoaded) return bridgePort;
+  try {
+    const dataFolder = await getDataFolder();
+    if (dataFolder) {
+      const entries = await dataFolder.getEntries();
+      const file = entries.find((e: any) => e.name === BRIDGE_PORT_FILE && !e.isFolder);
+      if (file) {
+        const data = await file.read();
+        const text = typeof data === "string"
+          ? data
+          : new TextDecoder().decode(data as ArrayBuffer);
+        const json = JSON.parse(text || "{}");
+        if (isValidBridgePort(json.port)) bridgePort = Number(json.port);
+      }
+    }
+  } catch { /* fall back to default */ }
+  bridgePortLoaded = true;
+  return bridgePort;
+};
+
+export const writeBridgePort = async (port: number): Promise<boolean> => {
+  if (!isValidBridgePort(port)) return false;
+  try {
+    const dataFolder = await getDataFolder();
+    if (!dataFolder) return false;
+    const file = await dataFolder.createFile(BRIDGE_PORT_FILE, { overwrite: true });
+    const text = JSON.stringify({ port, at: Date.now() });
+    await file.write(text, { format: (uxp as any)?.storage?.formats?.utf8 || 0 });
+    bridgePort = Number(port);
+    bridgePortLoaded = true;
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const openExternalUrl = async (url: string, developerText = "打开下载或安装页面"): Promise<boolean> => {
+  try {
+    if (!/^https:\/\//i.test(url)) return false;
+    const shell = (uxp as any)?.shell;
+    if (!shell?.openExternal) return false;
+    const result = await shell.openExternal(url, developerText);
+    return result === "" || result === undefined || result === null;
   } catch {
     return false;
   }
@@ -488,8 +551,9 @@ let bridgeStarting = false;
 let launchAttempt = 0;
 
 export const checkBridgeHealth = async (): Promise<boolean> => {
+  await readBridgePort();
   try {
-    const res = await fetch(`${BRIDGE_URL}/api/health`, {
+    const res = await fetch(`${getBridgeBaseUrl()}/api/health`, {
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return false;
@@ -579,8 +643,9 @@ export const launchBridge = async (): Promise<{ ok: boolean; alreadyRunning: boo
 };
 
 export const shutdownBridge = async (): Promise<void> => {
+  await readBridgePort();
   try {
-    await fetch(`${BRIDGE_URL}/api/shutdown`, {
+    await fetch(`${getBridgeBaseUrl()}/api/shutdown`, {
       method: "POST",
       signal: AbortSignal.timeout(3000),
     });
@@ -791,10 +856,11 @@ export const runBridgeDiagnostics = async (): Promise<{ checks: BridgeDiagCheck[
     );
   }
 
+  await readBridgePort();
   let healthOk = false;
-  let healthDetail = "未检测到桥接响应。可能未启动、端口 19001 被占用，或被权限/安全软件拦截。";
+  let healthDetail = `未检测到桥接响应。可能未启动、端口 ${bridgePort} 被占用，或被权限/安全软件拦截。`;
   try {
-    const res = await fetch(`${BRIDGE_URL}/api/health`, {
+    const res = await fetch(`${getBridgeBaseUrl()}/api/health`, {
       signal: AbortSignal.timeout(2500),
     });
     if (res.ok) {

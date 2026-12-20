@@ -29,6 +29,9 @@ import {
   runBridgeDiagnostics,
   readUsageAccepted,
   writeUsageAccepted,
+  readBridgePort,
+  writeBridgePort,
+  openExternalUrl,
   type CacheCategory,
 } from "./api/host-bridge";
 
@@ -126,6 +129,35 @@ const handleWebviewMessage = async (e: MessageEvent) => {
     // ---- Panel readiness probe ----
     case "wt-focus-panel": {
       try { webviewElement?.focus(); } catch { /* ignore */ }
+      break;
+    }
+
+    case "wt-get-bridge-port": {
+      const port = await readBridgePort();
+      postToWebview({
+        type: "wt-bridge-port-result",
+        requestId: (msg as any).requestId || "",
+        ok: true,
+        port,
+      });
+      break;
+    }
+
+    case "wt-set-bridge-port": {
+      const requested = Number((msg as any).port);
+      const ok = await writeBridgePort(requested);
+      postToWebview({
+        type: "wt-set-bridge-port-result",
+        requestId: (msg as any).requestId || "",
+        ok,
+        port: ok ? requested : await readBridgePort(),
+      });
+      break;
+    }
+
+    case "wt-open-url": {
+      const url = String((msg as any).url || "");
+      await openExternalUrl(url, "打开下载或安装页面");
       break;
     }
 

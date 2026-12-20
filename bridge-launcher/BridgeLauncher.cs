@@ -1,13 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 
 internal static class Program
 {
-    private const string DefaultBridgeHealthUrl = "http://127.0.0.1:19001/api/health";
+    private const int DefaultBridgePort = 19001;
+    private static int bridgePort = DefaultBridgePort;
+    private static string BridgeHealthUrl
+    {
+        get { return "http://127.0.0.1:" + bridgePort + "/api/health"; }
+    }
 
     [STAThread]
     private static int Main(string[] args)
@@ -31,6 +38,8 @@ internal static class Program
             }
             var logPath = Path.Combine(logDir, "BridgeLauncher.log");
             Log(logPath, "launcher start");
+            bridgePort = ResolveBridgePort(logPath);
+            Log(logPath, "bridge port: " + bridgePort);
 
             if (CheckHealth(logPath))
             {
@@ -43,7 +52,7 @@ internal static class Program
             // node process in that case.
             if (IsPortOpen(logPath))
             {
-                Log(logPath, "port 19001 is open; assume bridge already running");
+                Log(logPath, "port " + bridgePort + " is open; assume bridge already running");
                 return 0;
             }
 
@@ -97,6 +106,7 @@ internal static class Program
                 WindowStyle = ProcessWindowStyle.Hidden,
             };
             processStartInfo.EnvironmentVariables["BRIDGE_DATA_DIR"] = sharedDataDir;
+            processStartInfo.EnvironmentVariables["BRIDGE_PORT"] = bridgePort.ToString();
             var process = Process.Start(processStartInfo);
 
             if (process == null)
@@ -125,14 +135,17 @@ internal static class Program
     {
         try
         {
-            var request = (HttpWebRequest)WebRequest.Create(DefaultBridgeHealthUrl);
+            var request = (HttpWebRequest)WebRequest.Create(BridgeHealthUrl);
             request.Method = "GET";
             request.Proxy = null;
             request.Timeout = 5000;
             request.ReadWriteTimeout = 5000;
             using (var response = (HttpWebResponse)request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
             {
-                var ok = (int)response.StatusCode >= 200 && (int)response.StatusCode < 300;
+                var body = reader.ReadToEnd();
+                var ok = (int)response.StatusCode >= 200 && (int)response.StatusCode < 300 &&
+                    Regex.IsMatch(body, "\"app\"\\s*:\\s*\"web-transporter\"");
                 Log(logPath, "health check " + (ok ? "ok" : "not_ok"));
                 return ok;
             }
@@ -150,7 +163,7 @@ internal static class Program
         {
             using (var client = new TcpClient())
             {
-                var async = client.BeginConnect(IPAddress.Loopback, 19001, null, null);
+                var async = client.BeginConnect(IPAddress.Loopback, bridgePort, null, null);
                 if (!async.AsyncWaitHandle.WaitOne(1500)) return false;
                 client.EndConnect(async);
                 return true;
@@ -161,6 +174,70 @@ internal static class Program
             Log(logPath, "port probe failed: " + error.Message);
             return false;
         }
+    }
+
+    // 端口配置由 UXP 面板写入插件数据目录（bridge-port.json）。这里只读取
+    // 明确允许的备用端口；没有配置时仍用默认 19001。
+    private static int ResolveBridgePort(string logPath)
+    {
+        foreach (var arg in Environment.GetCommandLineArgs())
+        {
+            int argPort;
+            if (int.TryParse(arg, out argPort) && argPort >= 19001 && argPort <= 19005) return argPort;
+        }
+
+        var candidates = new List<string>();
+        candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bridge-port.json"));
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                candidates.Add(Path.Combine(localAppData, "PS-to-Web", "bridge-port.json"));
+                candidates.Add(Path.Combine(localAppData, "PS-to-Web", "shared-data", "bridge-port.json"));
+            }
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var uxpRoot = Path.Combine(appData, "Adobe", "UXP", "PluginsStorage", "PHSP");
+            if (Directory.Exists(uxpRoot))
+            {
+                foreach (var versionDir in Directory.GetDirectories(uxpRoot))
+                {
+                    foreach (var channel in new[] { "Developer", "Plugins" })
+                    {
+                        candidates.Add(Path.Combine(versionDir, channel, "com.pstransporter.plugin", "PluginData", "bridge-port.json"));
+                    }
+                }
+            }
+        }
+        catch { /* use default */ }
+
+        string newestPath = "";
+        var newestTime = DateTime.MinValue;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                if (!File.Exists(candidate)) continue;
+                var time = File.GetLastWriteTimeUtc(candidate);
+                if (time > newestTime) { newestTime = time; newestPath = candidate; }
+            }
+            catch { /* ignore unreadable candidate */ }
+        }
+        if (!string.IsNullOrEmpty(newestPath))
+        {
+            try
+            {
+                var match = Regex.Match(File.ReadAllText(newestPath), "\"port\"\\s*:\\s*(\\d+)");
+                int port;
+                if (match.Success && int.TryParse(match.Groups[1].Value, out port) && port >= 19001 && port <= 19005)
+                {
+                    Log(logPath, "bridge port file: " + newestPath);
+                    return port;
+                }
+            }
+            catch { /* use default */ }
+        }
+        return DefaultBridgePort;
     }
 
     private static string ResolveNodePath(string logPath)

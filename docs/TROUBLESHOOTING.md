@@ -1,6 +1,6 @@
 # 故障排查手册
 
-> 适用于 v1.15.75。原则：先确认问题在哪一层，再动手；不要只看一边的面板提示就判断成功或失败。
+> 适用于 v1.15.76。原则：先确认问题在哪一层，再动手；不要只看一边的面板提示就判断成功或失败。
 > 本文件面向用户和 AI Agent。Agent 的操作边界另见仓库根目录 `AGENTS.md`。
 
 ## 1. 三层模型：先定位哪一层坏了
@@ -57,17 +57,17 @@
 2. 检查路径层级是否为 `<Photoshop安装目录>\Plug-ins\PS-to-Web\manifest.json`；不要多一层或少一层。
 3. 是否在复制后完全退出并重新启动了 Photoshop？
 4. 写入 `C:\Program Files\Adobe\...` 是否因权限不足失败？用管理员权限解压或安装到可写目录。
-5. 是否把源码仓库的压缩包当安装包用了？请从 Releases 下载 `PS-to-Web-Transporter-v1.15.75-plugin.zip`。
+5. 是否把源码仓库的压缩包当安装包用了？请从 Releases 下载 `PS-to-Web-Transporter-v1.15.76-plugin.zip`。
 
 ### 3.3 PS 面板能开，但提示桥接未启动 / 连不上
 
-1. 首次启动会弹 Photoshop / Windows 权限确认，需要点允许；查找 Bridge 启动日志确认是否执行到「node launched」。
+1. 先在面板点「启动服务」；首次启动会弹 Photoshop / Windows 权限确认，需要点允许。查找 Bridge 启动日志确认是否执行到「node launched」。
 2. 运行健康检查：
    ```powershell
    Invoke-RestMethod http://127.0.0.1:19001/api/health | ConvertTo-Json -Depth 3
    ```
    - 超时/拒绝连接：桥接进程没起来。先看 `BridgeLauncher.log` 中是否有 `node executable missing` 等；确认系统或 Adobe CC 的 `node.exe` 存在。可在 PS 面板手动停止再启动一次桥接。
-   - 返回 JSON 但 `app` 不是 `web-transporter`：说明 19001 被别的程序占用。插件的常驻端口探测会给出红字提示；**不要直接结束不认识的进程**，请先确认它是什么软件，关闭占用方后再启动桥接。若占用方是无法关闭的其他服务，不要强行操作，告诉用户冲突情况。
+   - 返回 JSON 但 `app` 不是 `web-transporter`：说明 19001 被别的程序占用。启动服务页会显示「端口被其他程序占用」，此时可点「切换端口」后再点「启动服务」；**不要直接结束不认识的进程**，也不要强行操作无法关闭的服务。若刚切换过端口，19001 不再代表当前端口。
 3. 如果桥接日志显示旧进程启动时间远早于本次打开 Photoshop 的时间：那是此前残留的桥接进程。版本相同通常可复用；若怀疑其状态异常，可在 PS 面板停止桥接后再启动，让当前面板拉起新进程。
 
 ### 3.4 网页发送了，但 PS 里没有出现图
