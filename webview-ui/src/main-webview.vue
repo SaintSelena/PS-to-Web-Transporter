@@ -130,13 +130,16 @@ const toggleSection = (key: SectionKey) => {
   } catch { /* ignore */ }
 };
 
-const onSectionHeaderDblClick = (event: MouseEvent) => {
+const onSectionHeaderClick = (event: MouseEvent) => {
+  // 连续快速点击时，浏览器会把 click.detail 累加到 3、4，并不再派发第二个 dblclick。
+  // 用偶数次点击判定双击，这样“折叠后立即再次双击展开”不会被吞掉。
+  if (event.detail < 2 || event.detail % 2 !== 0) return;
   const header = event.currentTarget as HTMLElement | null;
   const key = header?.dataset.sectionKey as SectionKey | undefined;
   if (!key) return;
   const target = event.target as Element | null;
   const button = target?.closest("button");
-  // 日志头部的「顶部 / 底部」按钮有自己的双击行为；折叠箭头允许双击（两次 click + dblclick 净切换一次）。
+  // 日志头部的「顶部 / 底部」按钮有自己的双击行为；折叠箭头允许双击（箭头自身两次 click + 偶数次判定净切换一次）。
   if (button && !button.classList.contains("section-toggle")) return;
   event.preventDefault();
   window.getSelection()?.removeAllRanges();
@@ -2360,7 +2363,7 @@ watch(hasImage, () => {
 
 // ---- Lifecycle ----
 // 面板常驻显示的版本号（与 uxp.config.ts / 日志保持一致）
-const APP_VERSION = "1.15.85";
+const APP_VERSION = "1.15.88";
 let versionLogged = false;
 const logVersionOnce = () => {
   if (versionLogged) return;
@@ -2832,7 +2835,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 1: Bridge Service -->
     <div class="section section-bridge">
-      <div class="section-header" data-section-key="bridge" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="bridge" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3015,7 +3018,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 2: Preparation Area (Send to Web) -->
     <div class="section section-prep">
-      <div class="section-header" data-section-key="prep" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="prep" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3085,7 +3088,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 4: Manual placement (moved below receive) -->
     <div v-if="manualPanelEnabled" class="section section-manual">
-      <div class="section-header" data-section-key="manual" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="manual" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3140,7 +3143,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 3: Receive from Web -->
     <div class="section section-receive">
-      <div class="section-header" data-section-key="receive" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="receive" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3186,7 +3189,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 5: Export Snapshot -->
     <div v-if="exportPanelEnabled" class="section section-export">
-      <div class="section-header" data-section-key="export" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="export" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3249,7 +3252,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 6: Settings -->
     <div id="ps-settings-section" class="section section-settings">
-      <div class="section-header" data-section-key="settings" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header" data-section-key="settings" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"
@@ -3360,7 +3363,7 @@ onBeforeUnmount(() => {
 
     <!-- Section 6: Log -->
     <div v-if="logPanelEnabled" class="section section-log">
-      <div class="section-header log-header" data-section-key="log" @dblclick="onSectionHeaderDblClick">
+      <div class="section-header log-header" data-section-key="log" @click="onSectionHeaderClick">
         <div class="section-heading">
           <button
             class="section-toggle"

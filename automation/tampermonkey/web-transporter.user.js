@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Web Transporter
 // @namespace    photoshop-to-web-transporter
-// @version      1.15.85
+// @version      1.15.88
 // @description  纯手动搬运工具 - 网页侧面板。PS 选区导出 ↔ 网页下载拦截/右键发送。
 // @author       PS to Web Transporter
 // @match        *://*/*
@@ -28,7 +28,7 @@
   // ---- Constants ----
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:19001";
   const BRIDGE_PORT_CANDIDATES = [19001, 19002, 19003, 19004, 19005];
-  const SCRIPT_VERSION = "1.15.85";
+  const SCRIPT_VERSION = "1.15.88";
   const USAGE_NOTICE_KEY = "wt_usage_notice_v1";
   const USAGE_TEXT = [
     "Web Transporter 使用声明（摘要，完整条款见安装包 docs/USAGE_STATEMENT.md）",
@@ -44,7 +44,7 @@
   ].join("\n");
   const COLLAPSED_KEY = "wt_panel_collapsed";
   const POSITION_KEY = "wt_panel_position";
-  const BODY_HEIGHT_KEY = "wt_panel_body_height";
+  const PANEL_WIDTH_KEY = "wt_panel_width";
   const SHORTCUT_PASTE_KEY = "wt_shortcut_paste_enabled"; // 保持 key 不变以兼容旧存储
   const DOWNLOAD_INTERCEPT_KEY = "wt_download_intercept_enabled";
   const CONTEXT_MENU_INTERCEPT_KEY = "wt_context_menu_intercept_enabled";
@@ -60,6 +60,7 @@
   const SEND_HISTORY_LIMIT = 20;
   const SEND_HISTORY_BYTES = 64 * 1024 * 1024;
   let sendHistoryIndex = 0;
+  let historyResendBusy = false;
 
   // ---- State ----
   const state = {
@@ -87,6 +88,8 @@
     panelCollapsed: false,
     panelPosition: null, // { left, top }
     panelBodyHeight: 260,
+    panelHeightManual: false,
+    panelWidth: 300,
   };
 
   // ---- Bridge polling ----
@@ -164,8 +167,6 @@
 
   state.panelCollapsed = GM_getValue(COLLAPSED_KEY, false) === true;
   state.panelPosition = parseStoredPosition(GM_getValue(POSITION_KEY, null));
-  const defaultBodyHeight = Math.max(260, Math.min(640, window.innerHeight - 140));
-  state.panelBodyHeight = parseStoredHeight(GM_getValue(BODY_HEIGHT_KEY, defaultBodyHeight)) || defaultBodyHeight;
   state.quickPasteEnabled = GM_getValue(SHORTCUT_PASTE_KEY, true) !== false;
   state.downloadInterceptEnabled = GM_getValue(DOWNLOAD_INTERCEPT_KEY, true) !== false;
   state.contextMenuInterceptEnabled = GM_getValue(CONTEXT_MENU_INTERCEPT_KEY, true) !== false;
@@ -224,17 +225,22 @@
     };
   };
 
-  const clampBodyHeight = (h) => clamp(Math.round(h), 160, Math.max(160, window.innerHeight - 120));
+  // 自动适配时高度由内容决定；这个上限同时是手动拖动高度时的上限。
+  const clampBodyHeight = (h) => clamp(Math.round(h), 160, Math.max(160, window.innerHeight - 70));
+  const clampPanelWidth = (w) =>
+    clamp(Math.round(w), 260, Math.max(260, Math.min(720, window.innerWidth - 16)));
 
   const persistPosition = (left, top) => {
     state.panelPosition = { left, top };
     GM_setValue(POSITION_KEY, state.panelPosition);
   };
 
-  const persistBodyHeight = (h) => {
-    state.panelBodyHeight = clampBodyHeight(h);
-    GM_setValue(BODY_HEIGHT_KEY, state.panelBodyHeight);
+  const persistPanelWidth = (w) => {
+    state.panelWidth = clampPanelWidth(w);
+    GM_setValue(PANEL_WIDTH_KEY, state.panelWidth);
   };
+
+  state.panelWidth = clampPanelWidth(parseStoredHeight(GM_getValue(PANEL_WIDTH_KEY, 300)) || 300);
 
   const persistCollapsed = (v) => {
     state.panelCollapsed = v;
@@ -323,6 +329,9 @@
   let headerEl = null;
   let bodyEl = null;
   let resizeHandleEl = null;
+  let widthResizeHandleEl = null;
+  let leftResizeHandleEl = null;
+  let topResizeHandleEl = null;
   let toggleBtnEl = null;
   let logContainerEl = null;
 
@@ -331,6 +340,7 @@
     // Container
     panelRoot = document.createElement("div");
     panelRoot.id = "wt-panel-root";
+    panelRoot.style.width = state.panelWidth + "px";
 
     // Header (draggable)
     headerEl = document.createElement("div");
@@ -348,15 +358,31 @@
     bodyEl = document.createElement("div");
     bodyEl.id = "wt-panel-body";
     setSafeHTML(bodyEl, buildBodyHTML());
-    bodyEl.style.height = state.panelBodyHeight + "px";
+    bodyEl.style.height = "auto";
 
     // Resize handle
     resizeHandleEl = document.createElement("div");
     resizeHandleEl.id = "wt-panel-resize";
+    resizeHandleEl.title = "上下拖动调整高度";
+
+    widthResizeHandleEl = document.createElement("div");
+    widthResizeHandleEl.id = "wt-panel-resize-x";
+    widthResizeHandleEl.title = "左右拖动调整宽度";
+
+    leftResizeHandleEl = document.createElement("div");
+    leftResizeHandleEl.id = "wt-panel-resize-left";
+    leftResizeHandleEl.title = "左右拖动调整宽度（右边不动）";
+
+    topResizeHandleEl = document.createElement("div");
+    topResizeHandleEl.id = "wt-panel-resize-top";
+    topResizeHandleEl.title = "上下拖动调整高度（底边不动）";
 
     panelRoot.appendChild(headerEl);
     panelRoot.appendChild(bodyEl);
     panelRoot.appendChild(resizeHandleEl);
+    panelRoot.appendChild(widthResizeHandleEl);
+    panelRoot.appendChild(leftResizeHandleEl);
+    panelRoot.appendChild(topResizeHandleEl);
     document.body.appendChild(panelRoot);
 
     // Cache refs
@@ -385,14 +411,60 @@
     return `
       <!-- Section 1: Status -->
       <div id="wt-status-section" class="wt-section wt-section-status">
-        <div class="wt-section-header">状态</div>
+        <div class="wt-section-header">
+          <span class="wt-section-title-text">状态</span>
+          <span id="wt-status-summary" class="wt-section-summary"></span>
+        </div>
         <div class="wt-section-body">
           <div class="wt-version">v${SCRIPT_VERSION}</div>
           <div id="wt-status-conclusion" class="wt-conclusion wt-tone-err">未连接</div>
           <div class="wt-fact"><span class="wt-fact-key">桥接服务</span><span id="wt-fact-bridge" class="wt-fact-value">○ 不可达</span></div>
           <div class="wt-fact"><span class="wt-fact-key">PS 面板</span><span id="wt-fact-ps" class="wt-fact-value">— 未知</span></div>
-          <div class="wt-fact"><span class="wt-fact-key">链路</span><span id="wt-fact-link" class="wt-fact-value">本机直连</span></div>
+          <div class="wt-fact wt-fact-link">
+            <span class="wt-fact-key">链路</span>
+            <div class="wt-link-switch" role="group" aria-label="链路选择">
+              <button id="wt-link-local" type="button" class="wt-link-btn">本机</button>
+              <button id="wt-link-lan" type="button" class="wt-link-btn">局域网</button>
+            </div>
+          </div>
+          <div id="wt-status-lan-block" class="wt-status-lan-block" style="display:none">
+            <div id="wt-lan-settings" class="wt-lan-settings">
+              <div class="wt-conn-heading">
+                <span>主机连接（地址 / 令牌）</span>
+              </div>
+              <div class="wt-hint-text">从主机面板复制地址和令牌，或把完整连接串粘贴到下面任一框。</div>
+              <div class="wt-button-row wt-row-right">
+                <button id="wt-conn-paste-all" class="wt-btn">一键粘贴连接串</button>
+              </div>
+              <div id="wt-conn-details" class="wt-conn-body">
+                <div class="wt-field-row">
+                  <span class="wt-field-label">地址</span>
+                  <input id="wt-bridge-url" class="wt-input" type="text" placeholder="http://192.168.1.100:19001" />
+                </div>
+                <div class="wt-field-row">
+                  <span class="wt-field-label">令牌</span>
+                  <div class="wt-token-wrap">
+                    <input id="wt-bridge-token" class="wt-input" type="password" placeholder="主机面板的令牌" />
+                    <button id="wt-conn-eye" class="wt-eye" type="button" data-visible="false" title="显示令牌">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+                        <circle cx="12" cy="12" r="3" />
+                        <line class="wt-eye-slash" x1="3" y1="3" x2="21" y2="21" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="wt-button-row">
+                  <button id="wt-bridge-save" class="wt-btn">保存并重连</button>
+                  <button id="wt-bridge-test" class="wt-btn">测试连接</button>
+                  <span id="wt-bridge-mode" class="wt-hint-text"></span>
+                </div>
+                <div id="wt-conn-error" class="wt-conn-error" style="display:none"></div>
+              </div>
+            </div>
+          </div>
           <div class="wt-fact"><span class="wt-fact-key">上次发送</span><span id="wt-status-last" class="wt-fact-value wt-dim">-</span></div>
+
           <div id="wt-port-conflict" class="wt-port-conflict" style="display:none"></div>
           <div id="wt-status-hint" class="wt-status-hint" style="display:none">
             <span id="wt-status-hint-text"></span>
@@ -416,7 +488,6 @@
           <div id="wt-prep-warning" class="wt-prep-warning" style="display:none"></div>
           <div class="wt-button-row">
             <button id="wt-prep-inject" class="wt-btn wt-btn-primary">注入剪贴板</button>
-            <button id="wt-prep-clear" class="wt-btn">重置预备区</button>
           </div>
           <div id="wt-clipboard-status" class="wt-clipboard-status" style="display:none"></div>
         </div>
@@ -432,20 +503,6 @@
             <div id="wt-send-history-preview" class="wt-send-history-preview" style="display:none">
               <img id="wt-send-history-img" class="wt-send-history-img" />
             </div>
-            <div id="wt-send-history-meta" class="wt-send-history-meta wt-dim">发送成功或失败后会保留在这里</div>
-            <div id="wt-send-history-actions" style="display:none">
-              <div class="wt-history-nav">
-                <button id="wt-send-history-first" class="wt-btn-sm">首页</button>
-                <button id="wt-send-history-prev" class="wt-btn-sm">上一页</button>
-                <button id="wt-send-history-next" class="wt-btn-sm">下一页</button>
-                <button id="wt-send-history-last" class="wt-btn-sm">末页</button>
-              </div>
-              <div class="wt-history-actions">
-                <button id="wt-send-history-copy" class="wt-btn-sm">复制当前</button>
-                <button id="wt-send-history-resend" class="wt-btn-sm wt-btn-primary">重发当前</button>
-              </div>
-            </div>
-            <div id="wt-send-history-error" class="wt-send-history-error" style="display:none"></div>
           </div>
         </div>
       </div>
@@ -480,7 +537,7 @@
             <button id="wt-screenshot-start" class="wt-btn wt-btn-primary">截屏</button>
           </div>
           <div class="wt-hint-text">点「截屏」后选择共享画面，拖选范围再发送到 PS</div>
-          <div class="wt-hint-text wt-shot-esc">按 ESC 退出截屏状态</div>
+          <div class="wt-hint-text wt-shot-esc">按 ESC、双击左键或单击右键退出截屏状态</div>
           <div id="wt-shot-status" class="wt-hint-text wt-shot-status" style="display:none"></div>
         </div>
       </div>
@@ -490,11 +547,11 @@
         <div class="wt-section-header">设置</div>
         <div class="wt-section-body">
           <div class="wt-settings-group">
-            <div class="wt-settings-label">默认设置</div>
-            <div class="wt-button-row">
+            <div class="wt-default-layout-row">
+              <div class="wt-settings-label">默认布局</div>
               <button id="wt-restore-defaults" class="wt-btn-sm">恢复</button>
             </div>
-            <div class="wt-hint-text">下载/右键拦截开，拖拽/粘贴关</div>
+            <div class="wt-hint-text">只展开从 PS 接收和发送到 PS；下载/右键拦截开，拖拽/粘贴关</div>
           </div>
 
           <div class="wt-settings-group">
@@ -559,54 +616,6 @@
             </div>
           </div>
 
-          <div class="wt-settings-group wt-lan-block">
-            <div class="wt-lan-heading">
-              <span class="wt-toggle-label">局域网模式</span>
-              <label id="wt-toggle-lan" class="wt-toggle">
-                <input type="checkbox" ${state.lanEnabled ? "checked" : ""}>
-                <span class="wt-toggle-slider"></span>
-              </label>
-              <span id="wt-lan-status" class="wt-intercept-status">${state.lanEnabled ? "当前处于局域网模式" : "当前处于本机模式"}</span>
-            </div>
-            <div id="wt-lan-reminder" class="wt-lan-reminder" style="display:none">
-              局域网模式尚未连接：请填写地址和密钥，或切回本机模式。
-            </div>
-            <div id="wt-lan-settings" class="wt-lan-settings">
-              <div class="wt-conn-heading">
-                <span>主机连接（地址 / 令牌）</span>
-              </div>
-              <div class="wt-hint-text">从主机面板复制地址和令牌，或把完整连接串粘贴到下面任一框。</div>
-              <div class="wt-button-row wt-row-right">
-                <button id="wt-conn-paste-all" class="wt-btn">一键粘贴连接串</button>
-              </div>
-              <div id="wt-conn-details" class="wt-conn-body">
-                <div class="wt-field-row">
-                  <span class="wt-field-label">地址</span>
-                  <input id="wt-bridge-url" class="wt-input" type="text" placeholder="http://192.168.1.100:19001" />
-                </div>
-                <div class="wt-field-row">
-                  <span class="wt-field-label">令牌</span>
-                  <div class="wt-token-wrap">
-                    <input id="wt-bridge-token" class="wt-input" type="password" placeholder="主机面板的令牌" />
-                    <button id="wt-conn-eye" class="wt-eye" type="button" data-visible="false" title="显示令牌">
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
-                        <circle cx="12" cy="12" r="3" />
-                        <line class="wt-eye-slash" x1="3" y1="3" x2="21" y2="21" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-                <div class="wt-button-row">
-                  <button id="wt-bridge-save" class="wt-btn">保存并重连</button>
-                  <button id="wt-bridge-test" class="wt-btn">测试连接</button>
-                  <span id="wt-bridge-mode" class="wt-hint-text"></span>
-                </div>
-                <div id="wt-conn-error" class="wt-conn-error" style="display:none"></div>
-              </div>
-            </div>
-          </div>
-
           <div class="wt-settings-group">
             <div class="wt-subsection-title">缓存管理</div>
             <div id="wt-cache-path" class="wt-hint-text">正在读取缓存目录...</div>
@@ -668,13 +677,25 @@
 
 
   // ---- 每个区块的折叠三角（状态持久化，仿 PS 侧面板）----
-  const SECTION_COLLAPSE_KEY = "wt_section_collapsed";
+  const SECTION_COLLAPSE_KEY = "wt_section_collapsed_v2";
+  const DEFAULT_COLLAPSED_SECTIONS = {
+    "wt-status-section": true,
+    "wt-receive-section": false,
+    "wt-send-section": false,
+    "wt-drag-section": true,
+    "wt-paste-section": true,
+    "wt-screenshot-section": true,
+    "wt-settings-section": true,
+    "wt-log-section": true,
+  };
   let collapsedSections = {};
   try {
-    const saved = GM_getValue(SECTION_COLLAPSE_KEY, {});
-    collapsedSections = saved && typeof saved === "object" ? saved : {};
+    const saved = GM_getValue(SECTION_COLLAPSE_KEY, null);
+    collapsedSections = saved && typeof saved === "object"
+      ? { ...DEFAULT_COLLAPSED_SECTIONS, ...saved }
+      : { ...DEFAULT_COLLAPSED_SECTIONS };
   } catch {
-    collapsedSections = {};
+    collapsedSections = { ...DEFAULT_COLLAPSED_SECTIONS };
   }
 
   const applySectionCollapse = () => {
@@ -693,6 +714,7 @@
     collapsedSections[id] = !collapsedSections[id];
     try { GM_setValue(SECTION_COLLAPSE_KEY, collapsedSections); } catch {}
     applySectionCollapse();
+    setPanelHeightAuto();
   };
 
   const installSectionCollapse = () => {
@@ -710,6 +732,17 @@
         toggleSectionCollapse(sec.id);
       });
       header.insertBefore(btn, header.firstChild);
+      // 连续快速点击时，浏览器会把 click.detail 累加到 3、4，并不再派发第二个 dblclick。
+      // 用偶数次点击判定双击，这样“折叠后立即再次双击展开”不会被吞掉。
+      header.addEventListener("click", (e) => {
+        if (e.detail < 2 || e.detail % 2 !== 0) return;
+        const target = e.target && e.target.closest ? e.target.closest("button") : null;
+        // 日志的「复制 / 清空」等按钮有自己的双击行为；折叠箭头允许双击（箭头自身两次 click + 偶数次判定净切换一次）。
+        if (target && !target.classList.contains("wt-section-chevron")) return;
+        e.preventDefault();
+        try { window.getSelection()?.removeAllRanges(); } catch {}
+        toggleSectionCollapse(sec.id);
+      }, true);
     });
     applySectionCollapse();
   };
@@ -737,6 +770,20 @@
       panelRoot.classList.remove("wt-collapsed");
       if (toggleBtnEl) toggleBtnEl.textContent = "▼ 折叠";
     }
+  };
+
+  const setPanelHeightAuto = () => {
+    state.panelHeightManual = false;
+    if (bodyEl) bodyEl.style.height = "auto";
+    if (panelRoot) applyPosition();
+  };
+
+  const setPanelHeightFromDrag = (height) => {
+    state.panelHeightManual = true;
+    const next = clampBodyHeight(height);
+    state.panelBodyHeight = next;
+    if (bodyEl) bodyEl.style.height = next + "px";
+    return next;
   };
 
   // ---- UI update helpers ----
@@ -771,6 +818,7 @@
         warnEl.style.display = "none";
       }
     }
+    syncImageLightbox();
   };
 
   const setConnectionError = (message) => {
@@ -829,7 +877,6 @@
     const conclusionEl = document.getElementById("wt-status-conclusion");
     const bridgeEl = document.getElementById("wt-fact-bridge");
     const psEl = document.getElementById("wt-fact-ps");
-    const linkEl = document.getElementById("wt-fact-link");
     const hintEl = document.getElementById("wt-status-hint");
     const hintTextEl = document.getElementById("wt-status-hint-text");
 
@@ -839,10 +886,12 @@
     let needJump = true;
     if (lanWaiting) {
       text = "局域网未填地址或密钥";
-      hint = "到「设置」→「主机连接」填地址和令牌。";
+      hint = "";
+      needJump = false;
     } else if (state.authFailed) {
       text = "密钥不对，请重新复制令牌";
-      hint = "到「设置」→「主机连接」重新粘贴令牌。";
+      hint = "请在下方重新填写地址和令牌并保存。";
+      needJump = false;
     } else if (connected) {
       if (state.psOnline) {
         tone = "ok";
@@ -862,6 +911,11 @@
     if (conclusionEl) {
       conclusionEl.className = "wt-conclusion wt-tone-" + tone;
       conclusionEl.textContent = text;
+    }
+    const summaryEl = document.getElementById("wt-status-summary");
+    if (summaryEl) {
+      summaryEl.className = "wt-section-summary wt-tone-" + tone;
+      summaryEl.textContent = text;
     }
     if (bridgeEl) {
       if (connected) {
@@ -891,8 +945,17 @@
         psEl.className = "wt-fact-value wt-tone-muted";
       }
     }
-    if (linkEl) {
-      linkEl.textContent = isLanMode() ? "局域网 · " + shortenUrl(getBridgeUrl(), 42) : "本机直连";
+    const linkLocal = document.getElementById("wt-link-local");
+    const linkLan = document.getElementById("wt-link-lan");
+    if (linkLocal) {
+      const active = !isLanMode();
+      linkLocal.classList.toggle("wt-link-active", active);
+      linkLocal.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (linkLan) {
+      const active = isLanMode();
+      linkLan.classList.toggle("wt-link-active", active);
+      linkLan.setAttribute("aria-pressed", active ? "true" : "false");
     }
     if (hintEl && hintTextEl) {
       hintEl.style.display = hint ? "" : "none";
@@ -915,9 +978,6 @@
     const connLabel = document.getElementById("wt-panel-conn-label");
     if (dot) dot.style.background = connected ? "#40c040" : "#808080";
     if (connLabel) connLabel.textContent = connected ? "已连接" : "未连接";
-    // 结论区已经说明"未连接"的原因，旧横幅不再重复显示
-    const lanReminder = document.getElementById("wt-lan-reminder");
-    if (lanReminder) lanReminder.style.display = "none";
     // Toggle sync
     const interceptCb = document.querySelector("#wt-toggle-intercept input");
     if (interceptCb) interceptCb.checked = state.downloadInterceptEnabled;
@@ -968,19 +1028,15 @@
     const empty = document.getElementById("wt-send-history-empty");
     const preview = document.getElementById("wt-send-history-preview");
     const img = document.getElementById("wt-send-history-img");
-    const meta = document.getElementById("wt-send-history-meta");
-    const actions = document.getElementById("wt-send-history-actions");
-    const error = document.getElementById("wt-send-history-error");
-    if (!empty || !preview || !img || !meta || !actions || !error) return;
+    if (!empty || !preview || !img) return;
 
     const entries = state.historyEntries || [];
     if (entries.length === 0) {
       empty.style.display = "";
       preview.style.display = "none";
-      actions.style.display = "none";
-      error.style.display = "none";
-      meta.textContent = "发送成功或失败后会保留在这里";
-      meta.classList.add("wt-dim");
+      img.removeAttribute("src");
+      sendHistoryIndex = 0;
+      syncImageLightbox();
       return;
     }
 
@@ -990,39 +1046,27 @@
     empty.style.display = "none";
     preview.style.display = entry.blobUrl ? "" : "none";
     if (entry.blobUrl) img.src = entry.blobUrl;
-    actions.style.display = "";
-    meta.classList.remove("wt-dim");
-    meta.textContent = `${entry.time} · ${entry.title} · ${entry.detail || ""}`;
-    error.style.display = entry.failed ? "" : "none";
-    error.textContent = entry.failed
-      ? "这次发送失败：" + (entry.reason || "原因未记录") + "。可点击「重发」重试。"
-      : "";
-
-    const prev = document.getElementById("wt-send-history-prev");
-    const next = document.getElementById("wt-send-history-next");
-    const first = document.getElementById("wt-send-history-first");
-    const last = document.getElementById("wt-send-history-last");
-    const resend = document.getElementById("wt-send-history-resend");
-    const copy = document.getElementById("wt-send-history-copy");
-    if (prev) prev.disabled = sendHistoryIndex <= 0;
-    if (next) next.disabled = sendHistoryIndex >= entries.length - 1;
-    if (first) first.disabled = sendHistoryIndex <= 0;
-    if (last) last.disabled = sendHistoryIndex >= entries.length - 1;
-    if (resend) resend.disabled = !entry.blob;
-    if (copy) copy.disabled = !entry.blob;
+    else img.removeAttribute("src");
+    syncImageLightbox();
   };
 
   const navigateSendHistory = (delta) => {
     if (!state.historyEntries.length) return;
-    sendHistoryIndex = clamp(sendHistoryIndex + delta, 0, state.historyEntries.length - 1);
+    const nextIndex = clamp(sendHistoryIndex + delta, 0, state.historyEntries.length - 1);
+    if (nextIndex === sendHistoryIndex) return;
+    sendHistoryIndex = nextIndex;
+    clearImageLightboxFeedback();
     refreshHistory();
   };
 
   const resendHistoryEntry = async () => {
+    if (historyResendBusy) return;
     const entry = state.historyEntries[sendHistoryIndex];
     if (!entry || !entry.blob) return;
+    historyResendBusy = true;
     const resendBtn = document.getElementById("wt-send-history-resend");
     if (resendBtn) resendBtn.disabled = true;
+    clearImageLightboxFeedback();
     try {
       const base64 = await blobToBase64(entry.blob);
       const mimeType = entry.blob.type || "image/png";
@@ -1039,24 +1083,51 @@
       addLog("success", "历史重发成功（原记录：" + entry.title + "）");
       addHistory("历史重发", entry.detail + "（原：" + entry.title + "）", entry.blob);
       refreshHistory();
+      setImageLightboxFeedback("发送成功");
     } catch (err) {
       const reason = err.message || "未知错误";
       addLog("error", "历史重发失败: " + reason);
       addHistory("历史重发（失败）", entry.detail + "（原：" + entry.title + "）", entry.blob, true, reason);
       refreshHistory();
+      setImageLightboxFeedback("发送失败", true);
     } finally {
+      historyResendBusy = false;
       if (resendBtn) resendBtn.disabled = false;
+    }
+  };
+
+  const blobToClipboardPng = async (blob) => {
+    if (!blob) return null;
+    if ((blob.type || "").toLowerCase() === "image/png") return blob;
+    try {
+      if (typeof createImageBitmap !== "function") return blob;
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      if (typeof bitmap.close === "function") bitmap.close();
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      return png || blob;
+    } catch {
+      return blob;
     }
   };
 
   const copyHistoryEntry = async () => {
     const entry = state.historyEntries[sendHistoryIndex];
     if (!entry || !entry.blob) return;
+    clearImageLightboxFeedback();
     try {
-      await navigator.clipboard.write([new ClipboardItem({ [entry.blob.type || "image/png"]: entry.blob })]);
+      const clipBlob = await blobToClipboardPng(entry.blob);
+      if (!clipBlob) throw new Error("图片 Blob 不可用");
+      const clipType = clipBlob.type || "image/png";
+      await navigator.clipboard.write([new ClipboardItem({ [clipType]: clipBlob })]);
       addLog("success", "发送历史图片已复制到剪贴板");
+      setImageLightboxFeedback("已复制到剪贴板");
     } catch (err) {
       addLog("error", "复制发送历史图片失败: " + (err.message || "未知错误"));
+      setImageLightboxFeedback("复制失败", true);
     }
   };
 
@@ -1077,15 +1148,13 @@
     const paste = document.getElementById("wt-paste-section");
     const shot = document.getElementById("wt-screenshot-section");
     const log = document.getElementById("wt-log-section");
-    const lan = document.getElementById("wt-lan-settings");
-    const lanStatus = document.getElementById("wt-lan-status");
+    const lan = document.getElementById("wt-status-lan-block");
     const overlapWarning = document.getElementById("wt-overlap-warning");
     if (drag) drag.style.display = state.manualSendEnabled ? "" : "none";
     if (paste) paste.style.display = state.pasteSendEnabled ? "" : "none";
     if (shot) shot.style.display = state.screenshotSendEnabled ? "" : "none";
     if (log) log.style.display = state.logEnabled ? "" : "none";
     if (lan) lan.style.display = state.lanEnabled ? "" : "none";
-    if (lanStatus) lanStatus.textContent = state.lanEnabled ? "当前处于局域网模式" : "当前处于本机模式";
     if (overlapWarning) {
       // 警告只跟"粘贴发送"有关：用户会先右键复制图片，右键拦截顺手把这次右键当下载发走
       overlapWarning.style.display =
@@ -1096,17 +1165,20 @@
   const setManualSendEnabled = (enabled) => {
     persistManualSend(enabled);
     applyPanelVisibility();
+    setPanelHeightAuto();
     refreshSendToPSArea();
   };
 
   const setPasteSendEnabled = (enabled) => {
     persistPasteSend(enabled);
     applyPanelVisibility();
+    setPanelHeightAuto();
   };
 
   const setScreenshotSendEnabled = (enabled) => {
     persistScreenshotSend(enabled);
     applyPanelVisibility();
+    setPanelHeightAuto();
   };
 
   // 一键回到默认：下载拦截开、右键拦截开、拖拽关、粘贴关、局域网关、日志关、快速粘贴开
@@ -1126,12 +1198,16 @@
     sync("#wt-toggle-manual-send input", false);
     sync("#wt-toggle-paste-send input", false);
     sync("#wt-toggle-screenshot-send input", false);
-    sync("#wt-toggle-lan input", false);
     sync("#wt-toggle-log input", false);
     sync("#wt-toggle-quick-paste-setting input", true);
     sync("#wt-toggle-context-menu input", true);
     sync("#wt-toggle-intercept input", true);
-    addLog("info", "已恢复默认设置（下载/右键拦截开，拖拽/粘贴关）");
+    collapsedSections = { ...DEFAULT_COLLAPSED_SECTIONS };
+    try { GM_setValue(SECTION_COLLAPSE_KEY, collapsedSections); } catch {}
+    applySectionCollapse();
+    setPanelHeightAuto();
+    closeImageLightbox();
+    addLog("info", "已恢复默认布局（只展开从 PS 接收和发送到 PS）");
     refreshAll();
   };
 
@@ -1149,6 +1225,7 @@
     }
     fillConnectionInputs();
     applyPanelVisibility();
+    setPanelHeightAuto();
     refreshConnectionMode();
     refreshSendToPSArea();
     // 模式切换后缓存可用性变了，立刻刷新，避免黄字残留
@@ -1158,6 +1235,7 @@
   const setLogEnabled = (enabled) => {
     persistLogEnabled(enabled);
     applyPanelVisibility();
+    setPanelHeightAuto();
     refreshLogContainer();
   };
 
@@ -2338,7 +2416,7 @@
       if (!state.contextMenuInterceptEnabled || !state.bridgeConnected) return;
       const target = event.target;
       if (!target || !target.closest) return;
-      if (target.closest("#wt-panel-root")) return; // 排除自身面板（右键预备区图片不应回发 PS）
+      if (target.closest("#wt-panel-root, #wt-image-lightbox")) return; // 排除自身面板和全屏预览
       const path = event.composedPath ? event.composedPath() : [];
       const img = target.closest("img") || path.find((node) => node && node.tagName === "IMG");
       if (!img) {
@@ -3001,6 +3079,7 @@
       return;
     }
     screenshotActive = true;
+    closeImageLightbox();
     if (panelRoot) panelRoot.style.display = "none";
     let stream = null;
     try {
@@ -3094,7 +3173,7 @@
       "background:rgba(20,24,30,.92)", "color:#dbe6f2", "font:12px/1.5 system-ui,sans-serif",
       "padding:6px 12px", "border-radius:6px", "pointer-events:none",
     ].join(";");
-    hint.textContent = "拖选要发送的范围 · Esc 取消";
+    hint.textContent = "拖选要发送的范围 · Esc / 右键 / 双击取消";
     overlay.appendChild(hint);
 
     const sel = document.createElement("div");
@@ -3334,6 +3413,19 @@
 
     overlay.addEventListener("pointermove", (e) => drawMagnifier(e.clientX, e.clientY));
     overlay.addEventListener("pointerleave", () => { mag.style.display = "none"; });
+    overlay.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      addLog("info", "截屏已取消（右键退出）");
+      close();
+    });
+    overlay.addEventListener("dblclick", (e) => {
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      addLog("info", "截屏已取消（双击退出）");
+      close();
+    });
 
     document.body.appendChild(overlay);
   };
@@ -3350,30 +3442,313 @@
     if (modal) modal.style.display = "none";
   };
 
+  // ---- Full-viewport image lightbox (web panel receive + send history) ----
+  let imageLightbox = null;
+
+  function onImageLightboxKeyDown(e) {
+    if (!imageLightbox || e.isComposing) return;
+    if (!document.hasFocus()) return;
+    const overlay = imageLightbox.overlay;
+    const active = document.activeElement;
+    if (!active || !overlay.contains(active)) return;
+
+    const key = e.key;
+    if (key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeImageLightbox();
+      return;
+    }
+    if (imageLightbox.mode !== "history") return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey &&
+        (e.code === "KeyC" || String(key).toLowerCase() === "c")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) copyHistoryEntry();
+      return;
+    }
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+    let handled = true;
+    if (key === "Enter") {
+      if (!e.repeat) resendHistoryEntry();
+    } else if (key === "ArrowLeft" || key === "PageUp") {
+      navigateSendHistory(-1);
+    } else if (key === "ArrowRight" || key === "PageDown") {
+      navigateSendHistory(1);
+    } else if (key === "Home") {
+      clearImageLightboxFeedback();
+      sendHistoryIndex = 0;
+      refreshHistory();
+    } else if (key === "End") {
+      clearImageLightboxFeedback();
+      sendHistoryIndex = Math.max(0, state.historyEntries.length - 1);
+      refreshHistory();
+    } else {
+      handled = false;
+    }
+    if (handled) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+
+  function closeImageLightbox() {
+    if (!imageLightbox) return;
+    const current = imageLightbox;
+    imageLightbox = null;
+    window.removeEventListener("keydown", onImageLightboxKeyDown, true);
+    current.overlay.remove();
+    try {
+      if (current.returnFocus && current.returnFocus.isConnected) {
+        current.returnFocus.focus({ preventScroll: true });
+      }
+    } catch {}
+  }
+
+  function setImageLightboxFeedback(text, isError = false) {
+    if (!imageLightbox || imageLightbox.mode !== "history") return;
+    const feedback = imageLightbox.feedback;
+    if (!feedback) return;
+    feedback.textContent = text || "";
+    feedback.classList.toggle("wt-image-lightbox-feedback-error", Boolean(text && isError));
+  }
+
+  function clearImageLightboxFeedback() {
+    setImageLightboxFeedback("");
+  }
+
+  function syncImageLightbox() {
+    if (!imageLightbox) return;
+    const lightbox = imageLightbox;
+    const img = lightbox.img;
+
+    if (lightbox.mode === "history") {
+      const entries = state.historyEntries || [];
+      if (!entries.length) {
+        closeImageLightbox();
+        return;
+      }
+      if (sendHistoryIndex < 0) sendHistoryIndex = 0;
+      if (sendHistoryIndex >= entries.length) sendHistoryIndex = entries.length - 1;
+      const entry = entries[sendHistoryIndex];
+      if (!entry) {
+        closeImageLightbox();
+        return;
+      }
+      if (entry.blobUrl) {
+        if (img.getAttribute("src") !== entry.blobUrl) img.src = entry.blobUrl;
+        img.alt = "发送历史图片预览";
+      } else {
+        img.removeAttribute("src");
+      }
+      lightbox.caption.textContent = `${entry.time} · ${entry.title} · ${entry.detail || ""}`;
+      lightbox.error.style.display = entry.failed ? "" : "none";
+      lightbox.error.textContent = entry.failed
+        ? "这次发送失败：" + (entry.reason || "原因未记录") + "。可点击「发送」重试。"
+        : "";
+      const prev = lightbox.overlay.querySelector("#wt-send-history-prev");
+      const next = lightbox.overlay.querySelector("#wt-send-history-next");
+      const first = lightbox.overlay.querySelector("#wt-send-history-first");
+      const last = lightbox.overlay.querySelector("#wt-send-history-last");
+      const resend = lightbox.overlay.querySelector("#wt-send-history-resend");
+      const copy = lightbox.overlay.querySelector("#wt-send-history-copy");
+      if (first) first.disabled = sendHistoryIndex <= 0;
+      if (prev) prev.disabled = sendHistoryIndex <= 0;
+      if (next) next.disabled = sendHistoryIndex >= entries.length - 1;
+      if (last) last.disabled = sendHistoryIndex >= entries.length - 1;
+      if (resend) resend.disabled = historyResendBusy || !entry.blob;
+      if (copy) copy.disabled = !entry.blob;
+      return;
+    }
+
+    const info = state.imageInfo;
+    if (!info || !info.blobUrl) {
+      closeImageLightbox();
+      return;
+    }
+    if (img.getAttribute("src") !== info.blobUrl) img.src = info.blobUrl;
+    img.alt = info.name || "接收图片预览";
+  }
+
+  function openImageLightbox(mode) {
+    const isHistory = mode === "history";
+    if (isHistory) {
+      const entry = state.historyEntries[sendHistoryIndex];
+      if (!entry || !entry.blobUrl) return;
+    } else if (!(state.imageInfo && state.imageInfo.blobUrl)) {
+      return;
+    }
+
+    closeImageLightbox();
+    const returnFocus = document.activeElement && typeof document.activeElement.focus === "function"
+      ? document.activeElement
+      : null;
+    const overlay = document.createElement("div");
+    overlay.id = "wt-image-lightbox";
+    overlay.className = "wt-image-lightbox" + (isHistory ? " wt-image-lightbox-history" : " wt-image-lightbox-prep");
+    overlay.tabIndex = -1;
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", isHistory ? "发送历史图片预览" : "接收图片预览");
+    setSafeHTML(overlay, `
+      <button id="wt-image-lightbox-close" class="wt-image-lightbox-close" type="button" title="关闭预览" aria-label="关闭预览">✕</button>
+      <div class="wt-image-lightbox-stage">
+        <div class="wt-image-lightbox-head">
+          <div id="wt-image-lightbox-caption" class="wt-image-lightbox-caption"></div>
+          <div id="wt-image-lightbox-error" class="wt-image-lightbox-error" style="display:none"></div>
+        </div>
+        <div class="wt-image-lightbox-media">
+          <img id="wt-image-lightbox-img" class="wt-image-lightbox-img" draggable="false" alt="图片预览" />
+        </div>
+        <div id="wt-image-lightbox-actions" class="wt-image-lightbox-actions">
+          <div class="wt-image-lightbox-nav" role="group" aria-label="发送历史导航">
+            <button id="wt-send-history-first" class="wt-image-lightbox-icon-btn" type="button" title="首页" aria-label="首页">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14" /><path d="M19 5 8 12l11 7V5z" /></svg>
+            </button>
+            <button id="wt-send-history-prev" class="wt-image-lightbox-icon-btn" type="button" title="上一页" aria-label="上一页">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M18 5 7 12l11 7V5z" /></svg>
+            </button>
+          </div>
+          <div class="wt-image-lightbox-center-actions">
+            <button id="wt-send-history-resend" class="wt-btn wt-btn-primary wt-image-lightbox-send" type="button">发送</button>
+            <button id="wt-send-history-copy" class="wt-btn wt-image-lightbox-copy" type="button">复制</button>
+          </div>
+          <div class="wt-image-lightbox-nav" role="group" aria-label="发送历史导航">
+            <button id="wt-send-history-next" class="wt-image-lightbox-icon-btn" type="button" title="下一页" aria-label="下一页">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l11 7L6 19V5z" /></svg>
+            </button>
+            <button id="wt-send-history-last" class="wt-image-lightbox-icon-btn" type="button" title="末页" aria-label="末页">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l11 7L6 19V5z" /><path d="M19 5v14" /></svg>
+            </button>
+          </div>
+        </div>
+        <div id="wt-image-lightbox-feedback" class="wt-image-lightbox-feedback" aria-live="polite"></div>
+      </div>
+    `);
+    document.body.appendChild(overlay);
+
+    const caption = overlay.querySelector("#wt-image-lightbox-caption");
+    const error = overlay.querySelector("#wt-image-lightbox-error");
+    const actions = overlay.querySelector("#wt-image-lightbox-actions");
+    const feedback = overlay.querySelector("#wt-image-lightbox-feedback");
+    if (!isHistory) {
+      caption.style.display = "none";
+      error.style.display = "none";
+      actions.style.display = "none";
+      feedback.style.display = "none";
+    }
+
+    imageLightbox = {
+      mode: isHistory ? "history" : "prep",
+      overlay,
+      img: overlay.querySelector("#wt-image-lightbox-img"),
+      caption,
+      error,
+      actions,
+      feedback,
+      returnFocus,
+    };
+
+    const bind = (selector, handler) => {
+      const el = overlay.querySelector(selector);
+      if (!el) return;
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        handler(e);
+      });
+    };
+    bind("#wt-image-lightbox-close", () => closeImageLightbox());
+    if (isHistory) {
+      bind("#wt-send-history-first", () => {
+        clearImageLightboxFeedback();
+        sendHistoryIndex = 0;
+        refreshHistory();
+      });
+      bind("#wt-send-history-prev", () => navigateSendHistory(-1));
+      bind("#wt-send-history-next", () => navigateSendHistory(1));
+      bind("#wt-send-history-last", () => {
+        clearImageLightboxFeedback();
+        sendHistoryIndex = Math.max(0, state.historyEntries.length - 1);
+        refreshHistory();
+      });
+      bind("#wt-send-history-resend", () => resendHistoryEntry());
+      bind("#wt-send-history-copy", () => copyHistoryEntry());
+    }
+
+    overlay.addEventListener("pointerdown", (e) => e.stopPropagation());
+    overlay.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const target = e.target;
+      if (!target || !target.closest) return;
+      if (target.closest("button, img, .wt-image-lightbox-caption, .wt-image-lightbox-error, .wt-image-lightbox-actions")) {
+        if (!target.closest("button")) overlay.focus({ preventScroll: true });
+        return;
+      }
+      closeImageLightbox();
+    });
+
+    syncImageLightbox();
+    window.addEventListener("keydown", onImageLightboxKeyDown, true);
+    try { overlay.focus({ preventScroll: true }); } catch {}
+  }
+
   const bindEvents = () => {
     // Toggle collapse
-    toggleBtnEl.addEventListener("click", (e) => {
-      e.stopPropagation();
+    const togglePanelCollapsed = () => {
       state.panelCollapsed = !state.panelCollapsed;
       persistCollapsed(state.panelCollapsed);
       applyCollapsed();
+    };
+    toggleBtnEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePanelCollapsed();
     });
+    headerEl.addEventListener("click", (e) => {
+      if (e.detail < 2 || e.detail % 2 !== 0) return;
+      const target = e.target;
+      if (target && target.closest && target.closest("button")) return;
+      e.preventDefault();
+      try { window.getSelection()?.removeAllRanges(); } catch {}
+      togglePanelCollapsed();
+    }, true);
 
-    // Dragging
-    headerEl.addEventListener("mousedown", (e) => {
-      if (e.target === toggleBtnEl) return;
+    // Dragging / resizing: Pointer Events + pointer capture.
+    // 旧实现只用 document 的 mousemove/mouseup；鼠标移出窗口、跨过 iframe 或
+    // 在窗口外松开时收不到 mouseup，dragState/resizeState 会残留，面板就继续跟随鼠标。
+    let resizeState = null;
+    let topResizeState = null;
+    let widthResizeState = null;
+    let leftResizeState = null;
+
+    const endPanelDrag = (e) => {
+      if (!dragState) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+      const pointerId = dragState.pointerId;
+      const rect = panelRoot.getBoundingClientRect();
+      persistPosition(rect.left, rect.top);
+      dragState = null;
+      try { if (headerEl.hasPointerCapture(pointerId)) headerEl.releasePointerCapture(pointerId); } catch {}
+    };
+
+    headerEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const target = e.target;
+      if (target && target.closest && target.closest("button, input, select, textarea, a")) return;
       e.preventDefault();
       const rect = panelRoot.getBoundingClientRect();
       dragState = {
+        pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         startLeft: rect.left,
         startTop: rect.top,
       };
+      try { headerEl.setPointerCapture(e.pointerId); } catch {}
     });
-
-    document.addEventListener("mousemove", (e) => {
-      if (!dragState) return;
+    headerEl.addEventListener("pointermove", (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
       const width = panelRoot.offsetWidth;
@@ -3382,39 +3757,182 @@
       panelRoot.style.left = next.left + "px";
       panelRoot.style.top = next.top + "px";
     });
+    headerEl.addEventListener("pointerup", endPanelDrag);
+    headerEl.addEventListener("pointercancel", endPanelDrag);
+    headerEl.addEventListener("lostpointercapture", endPanelDrag);
 
-    document.addEventListener("mouseup", () => {
-      if (!dragState) return;
-      const rect = panelRoot.getBoundingClientRect();
-      persistPosition(rect.left, rect.top);
-      dragState = null;
-    });
+    const endHeightResize = (e) => {
+      if (!resizeState) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== resizeState.pointerId) return;
+      const pointerId = resizeState.pointerId;
+      resizeState = null;
+      try {
+        if (resizeHandleEl.hasPointerCapture(pointerId)) resizeHandleEl.releasePointerCapture(pointerId);
+      } catch {}
+    };
 
-    // Resizing
-    let resizeState = null;
-
-    resizeHandleEl.addEventListener("mousedown", (e) => {
+    resizeHandleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       resizeState = {
+        pointerId: e.pointerId,
         startY: e.clientY,
         startHeight: bodyEl.offsetHeight,
+        startTop: panelRoot.getBoundingClientRect().top,
+        chromeHeight: panelRoot.offsetHeight - bodyEl.offsetHeight,
       };
+      try { resizeHandleEl.setPointerCapture(e.pointerId); } catch {}
     });
-
-    document.addEventListener("mousemove", (e) => {
-      if (!resizeState) return;
+    resizeHandleEl.addEventListener("pointermove", (e) => {
+      if (!resizeState || e.pointerId !== resizeState.pointerId) return;
       const dy = e.clientY - resizeState.startY;
-      const newHeight = clampBodyHeight(resizeState.startHeight + dy);
-      bodyEl.style.height = newHeight + "px";
-      state.panelBodyHeight = newHeight;
+      const maxByViewport = Math.max(160, window.innerHeight - resizeState.startTop - resizeState.chromeHeight);
+      const newHeight = clampBodyHeight(Math.min(resizeState.startHeight + dy, maxByViewport));
+      setPanelHeightFromDrag(newHeight);
+    });
+    resizeHandleEl.addEventListener("pointerup", endHeightResize);
+    resizeHandleEl.addEventListener("pointercancel", endHeightResize);
+    resizeHandleEl.addEventListener("lostpointercapture", endHeightResize);
+
+    const endTopResize = (e) => {
+      if (!topResizeState) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== topResizeState.pointerId) return;
+      const pointerId = topResizeState.pointerId;
+      const rect = panelRoot.getBoundingClientRect();
+      persistPosition(rect.left, rect.top);
+      topResizeState = null;
+      try {
+        if (topResizeHandleEl.hasPointerCapture(pointerId)) topResizeHandleEl.releasePointerCapture(pointerId);
+      } catch {}
+    };
+
+    topResizeHandleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      topResizeState = {
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        startBottom: panelRoot.getBoundingClientRect().bottom,
+        startBodyHeight: bodyEl.offsetHeight,
+        chromeHeight: panelRoot.offsetHeight - bodyEl.offsetHeight,
+      };
+      try { topResizeHandleEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    topResizeHandleEl.addEventListener("pointermove", (e) => {
+      if (!topResizeState || e.pointerId !== topResizeState.pointerId) return;
+      const dy = e.clientY - topResizeState.startY;
+      const maxForFixedBottom = Math.max(160, topResizeState.startBottom - topResizeState.chromeHeight);
+      const newHeight = clampBodyHeight(Math.min(topResizeState.startBodyHeight - dy, maxForFixedBottom));
+      setPanelHeightFromDrag(newHeight);
+      const newTop = topResizeState.startBottom - panelRoot.offsetHeight;
+      panelRoot.style.top = Math.max(0, Math.round(newTop)) + "px";
+    });
+    topResizeHandleEl.addEventListener("pointerup", endTopResize);
+    topResizeHandleEl.addEventListener("pointercancel", endTopResize);
+    topResizeHandleEl.addEventListener("lostpointercapture", endTopResize);
+
+    const endWidthResize = (e) => {
+      if (!widthResizeState) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== widthResizeState.pointerId) return;
+      const pointerId = widthResizeState.pointerId;
+      persistPanelWidth(state.panelWidth);
+      const rect = panelRoot.getBoundingClientRect();
+      persistPosition(rect.left, rect.top);
+      widthResizeState = null;
+      try {
+        if (widthResizeHandleEl.hasPointerCapture(pointerId)) widthResizeHandleEl.releasePointerCapture(pointerId);
+      } catch {}
+    };
+
+    widthResizeHandleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      widthResizeState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: state.panelWidth,
+      };
+      try { widthResizeHandleEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    widthResizeHandleEl.addEventListener("pointermove", (e) => {
+      if (!widthResizeState || e.pointerId !== widthResizeState.pointerId) return;
+      const nextWidth = clampPanelWidth(widthResizeState.startWidth + (e.clientX - widthResizeState.startX));
+      if (nextWidth === state.panelWidth) return;
+      state.panelWidth = nextWidth;
+      panelRoot.style.width = nextWidth + "px";
+      const rect = panelRoot.getBoundingClientRect();
+      const clamped = clampPosition(rect.left, rect.top, nextWidth, panelRoot.offsetHeight);
+      panelRoot.style.left = clamped.left + "px";
+      panelRoot.style.top = clamped.top + "px";
+    });
+    widthResizeHandleEl.addEventListener("pointerup", endWidthResize);
+    widthResizeHandleEl.addEventListener("pointercancel", endWidthResize);
+    widthResizeHandleEl.addEventListener("lostpointercapture", endWidthResize);
+
+    const endLeftResize = (e) => {
+      if (!leftResizeState) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== leftResizeState.pointerId) return;
+      const pointerId = leftResizeState.pointerId;
+      persistPanelWidth(state.panelWidth);
+      const rect = panelRoot.getBoundingClientRect();
+      persistPosition(rect.left, rect.top);
+      leftResizeState = null;
+      try {
+        if (leftResizeHandleEl.hasPointerCapture(pointerId)) leftResizeHandleEl.releasePointerCapture(pointerId);
+      } catch {}
+    };
+
+    leftResizeHandleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = panelRoot.getBoundingClientRect();
+      leftResizeState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: state.panelWidth,
+        startRight: rect.right,
+        borderWidth: panelRoot.offsetWidth - state.panelWidth,
+      };
+      try { leftResizeHandleEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    leftResizeHandleEl.addEventListener("pointermove", (e) => {
+      if (!leftResizeState || e.pointerId !== leftResizeState.pointerId) return;
+      const dx = e.clientX - leftResizeState.startX;
+      let nextWidth = clampPanelWidth(leftResizeState.startWidth - dx);
+      const maxForFixedRight = Math.max(260, Math.floor(leftResizeState.startRight - leftResizeState.borderWidth));
+      if (nextWidth > maxForFixedRight) nextWidth = Math.max(260, maxForFixedRight);
+      if (nextWidth === state.panelWidth) return;
+      state.panelWidth = nextWidth;
+      panelRoot.style.width = nextWidth + "px";
+      panelRoot.style.left = Math.max(0, Math.round(leftResizeState.startRight - panelRoot.offsetWidth)) + "px";
+    });
+    leftResizeHandleEl.addEventListener("pointerup", endLeftResize);
+    leftResizeHandleEl.addEventListener("pointercancel", endLeftResize);
+    leftResizeHandleEl.addEventListener("lostpointercapture", endLeftResize);
+
+    // 指针在浏览器窗口外松开、切到其他窗口等情况下也要收尾。
+    window.addEventListener("blur", () => {
+      endPanelDrag();
+      endHeightResize();
+      endTopResize();
+      endWidthResize();
+      endLeftResize();
     });
 
-    document.addEventListener("mouseup", () => {
-      if (!resizeState) return;
-      persistBodyHeight(state.panelBodyHeight);
-      resizeState = null;
-    });
+    // 内容高度由 CSS 自动适配时，面板变高/变矮后会由该观察器重新夹回视口。
+    if (typeof ResizeObserver === "function") {
+      const panelResizeObserver = new ResizeObserver(() => {
+        if (!panelRoot || !panelRoot.isConnected || !panelRoot.offsetWidth || !panelRoot.offsetHeight) return;
+        if (state.panelCollapsed) return;
+        if (dragState || resizeState || topResizeState || widthResizeState || leftResizeState) return;
+        applyPosition();
+      });
+      panelResizeObserver.observe(panelRoot);
+    }
 
     // Button press feedback (delegated)
     bodyEl.addEventListener("pointerdown", (e) => {
@@ -3463,12 +3981,6 @@
             }
           }, 3000);
         }
-        return;
-      }
-
-      // Clear prep area
-      if (target.id === "wt-prep-clear") {
-        clearPrepArea();
         return;
       }
 
@@ -3566,10 +4078,16 @@
         if (e.target === usageModal) closeUsageModal();
       });
     }
-    const toggleLan = bodyEl.querySelector("#wt-toggle-lan input");
-    if (toggleLan) {
-      toggleLan.addEventListener("change", (e) => {
-        setLanEnabled(e.target.checked);
+    const linkLocal = bodyEl.querySelector("#wt-link-local");
+    if (linkLocal) {
+      linkLocal.addEventListener("click", () => {
+        if (isLanMode()) setLanEnabled(false);
+      });
+    }
+    const linkLan = bodyEl.querySelector("#wt-link-lan");
+    if (linkLan) {
+      linkLan.addEventListener("click", () => {
+        if (!isLanMode()) setLanEnabled(true);
       });
     }
     const toggleLog = bodyEl.querySelector("#wt-toggle-log input");
@@ -3581,22 +4099,6 @@
 
     const statusJump = bodyEl.querySelector("#wt-status-jump");
     if (statusJump) statusJump.addEventListener("click", jumpToSettings);
-
-    const historyFirst = bodyEl.querySelector("#wt-send-history-first");
-    if (historyFirst) historyFirst.addEventListener("click", () => { sendHistoryIndex = 0; refreshHistory(); });
-    const historyPrev = bodyEl.querySelector("#wt-send-history-prev");
-    if (historyPrev) historyPrev.addEventListener("click", () => navigateSendHistory(-1));
-    const historyNext = bodyEl.querySelector("#wt-send-history-next");
-    if (historyNext) historyNext.addEventListener("click", () => navigateSendHistory(1));
-    const historyLast = bodyEl.querySelector("#wt-send-history-last");
-    if (historyLast) historyLast.addEventListener("click", () => {
-      sendHistoryIndex = Math.max(0, state.historyEntries.length - 1);
-      refreshHistory();
-    });
-    const historyResend = bodyEl.querySelector("#wt-send-history-resend");
-    if (historyResend) historyResend.addEventListener("click", resendHistoryEntry);
-    const historyCopy = bodyEl.querySelector("#wt-send-history-copy");
-    if (historyCopy) historyCopy.addEventListener("click", copyHistoryEntry);
 
     // Button: inject to clipboard
     const btnInject = bodyEl.querySelector("#wt-prep-inject");
@@ -3634,6 +4136,12 @@
         }
         addLog("info", "已开始拖拽图片到网页: " + fileName + " (" + formatSize(blob.size || 0) + ")");
       });
+      dragEl.addEventListener("click", () => openImageLightbox("prep"));
+    }
+
+    const historyImg = bodyEl.querySelector("#wt-send-history-img");
+    if (historyImg) {
+      historyImg.addEventListener("click", () => openImageLightbox("history"));
     }
 
     // Toggle: download intercept
@@ -3715,7 +4223,8 @@
     document.addEventListener("pointerdown", (e) => {
       if (!state.manualSendEnabled || !state.bridgeConnected) return;
       const target = e.target;
-      if (panelRoot && target && panelRoot.contains(target)) {
+      if (panelRoot && target && (panelRoot.contains(target) ||
+          (target.closest && target.closest("#wt-image-lightbox")))) {
         // 在面板里按下（例如点「复制日志」）时清掉残留拖拽，避免把上一次的图再发一遍
         pointerDrag = null;
         return;
@@ -3750,6 +4259,25 @@
         captureAndSendDownloadFromUrl(drag.src, inferDropFileName(drag.src, null), "pointer 拖拽");
       }
     }, true);
+
+    window.addEventListener("resize", () => {
+      if (!panelRoot) return;
+      const nextWidth = clampPanelWidth(state.panelWidth);
+      if (nextWidth !== state.panelWidth) {
+        persistPanelWidth(nextWidth);
+        panelRoot.style.width = nextWidth + "px";
+      }
+      if (state.panelHeightManual) {
+        const nextHeight = clampBodyHeight(state.panelBodyHeight);
+        if (nextHeight !== state.panelBodyHeight) {
+          state.panelBodyHeight = nextHeight;
+          if (bodyEl) bodyEl.style.height = nextHeight + "px";
+        }
+      } else if (bodyEl) {
+        bodyEl.style.height = "auto";
+      }
+      applyPosition();
+    });
   };
 
   const copyToClipboard = async (text) => {
@@ -3815,6 +4343,13 @@
       border-bottom: 1px solid #2a3040;
       cursor: move;
     }
+    #wt-panel-header,
+    #wt-panel-resize,
+    #wt-panel-resize-x,
+    #wt-panel-resize-left,
+    #wt-panel-resize-top {
+      touch-action: none;
+    }
     #wt-panel-title {
       font-weight: 600;
       font-size: 13px;
@@ -3859,6 +4394,7 @@
       display: flex;
       flex-direction: column;
       gap: 0;
+      min-height: 0;
       max-height: calc(100vh - 70px);
       scrollbar-width: thin;
       scrollbar-color: #3a4452 #1a1d23;
@@ -3885,10 +4421,57 @@
     #wt-panel-resize:hover {
       background: #2a3a4a;
     }
+    #wt-panel-resize-x {
+      position: absolute;
+      top: 38px;
+      right: 0;
+      bottom: 6px;
+      z-index: 5;
+      width: 5px;
+      cursor: ew-resize;
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: 3px 0 0 3px;
+      transition: background 0.15s;
+    }
+    #wt-panel-resize-x:hover {
+      background: rgba(64, 192, 255, 0.28);
+    }
+    #wt-panel-resize-left {
+      position: absolute;
+      top: 38px;
+      left: 0;
+      bottom: 6px;
+      z-index: 5;
+      width: 5px;
+      cursor: ew-resize;
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: 0 3px 3px 0;
+      transition: background 0.15s;
+    }
+    #wt-panel-resize-left:hover {
+      background: rgba(64, 192, 255, 0.28);
+    }
+    #wt-panel-resize-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 6;
+      height: 5px;
+      cursor: ns-resize;
+      background: transparent;
+      transition: background 0.15s;
+    }
+    #wt-panel-resize-top:hover {
+      background: rgba(64, 192, 255, 0.28);
+    }
 
     /* Collapsed */
     #wt-panel-root.wt-collapsed #wt-panel-body,
-    #wt-panel-root.wt-collapsed #wt-panel-resize {
+    #wt-panel-root.wt-collapsed #wt-panel-resize,
+    #wt-panel-root.wt-collapsed #wt-panel-resize-x,
+    #wt-panel-root.wt-collapsed #wt-panel-resize-left,
+    #wt-panel-root.wt-collapsed #wt-panel-resize-top {
       display: none;
     }
 
@@ -3902,6 +4485,9 @@
       overflow: hidden;
     }
     .wt-section-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       background: #252b36;
       padding: 6px 10px;
       font-size: 11px;
@@ -3910,7 +4496,26 @@
       text-transform: uppercase;
       letter-spacing: 0.5px;
       border-bottom: 1px solid #2a3040;
+      user-select: none;
     }
+    .wt-section-title-text { flex: none; }
+    .wt-section-summary {
+      margin-left: auto;
+      min-width: 0;
+      max-width: 72%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0;
+      text-transform: none;
+      color: #9aa3ad;
+    }
+    .wt-section-summary.wt-tone-ok { color: #86efac; }
+    .wt-section-summary.wt-tone-wait { color: #fcd34d; }
+    .wt-section-summary.wt-tone-err { color: #fca5a5; }
+    .wt-section:not(.wt-collapsed) .wt-section-summary { display: none; }
     .wt-section-body {
       padding: 8px 10px;
     }
@@ -3952,31 +4557,47 @@
       color: #a0b0c0;
       margin-bottom: 4px;
     }
+    .wt-default-layout-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wt-default-layout-row .wt-settings-label { margin-bottom: 0; }
     .wt-lan-settings {
       border-top: 1px solid #2a3040;
       padding-top: 8px;
       margin-top: 2px;
     }
-    .wt-lan-block {
+    .wt-status-lan-block {
+      margin-top: 7px;
+      padding-top: 7px;
       border-top: 1px solid #2a3040;
-      margin-top: 2px;
+    }
+    .wt-status-lan-block .wt-lan-settings {
+      margin-top: 0;
       padding-top: 0;
+      border-top: none;
     }
-    .wt-lan-heading {
+    .wt-status-lan-block .wt-conn-heading { margin-top: 0; }
+    .wt-status-lan-block .wt-field-row { align-items: center; }
+    .wt-status-lan-block .wt-field-label { min-width: 36px; }
+    .wt-status-lan-block .wt-button-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
-      padding-top: 8px;
+      gap: 4px;
     }
-    .wt-lan-reminder {
-      margin-top: 6px;
-      padding: 6px 8px;
-      border-left: 2px solid #e0b84f;
-      background: #2a261c;
-      color: #e0c47a;
-      font-size: 11px;
-      line-height: 1.45;
+    .wt-status-lan-block .wt-button-row.wt-row-right { justify-content: flex-end; }
+    .wt-status-lan-block .wt-button-row .wt-hint-text {
+      flex: 1 1 64px;
+      min-width: 0;
+      margin-top: 0;
+      overflow-wrap: anywhere;
     }
+    .wt-status-lan-block .wt-btn { max-width: 100%; }
+    .wt-status-lan-block .wt-conn-body { padding: 5px 6px 6px; }
+    .wt-status-lan-block .wt-input { width: 100%; }
     .wt-conn-heading {
       display: flex;
       align-items: center;
@@ -4015,6 +4636,7 @@
       max-width: 100%;
       max-height: 100%;
       object-fit: contain;
+      cursor: zoom-in;
     }
     .wt-send-history-empty {
       padding: 16px 8px;
@@ -4023,27 +4645,6 @@
       border: 1px dashed #333a46;
       border-radius: 4px;
     }
-    .wt-send-history-meta {
-      font-size: 11px;
-      margin-bottom: 5px;
-      word-break: break-all;
-    }
-    .wt-send-history-error {
-      color: #e05a5a;
-      font-size: 11px;
-      margin-top: 5px;
-    }
-    .wt-history-nav,
-    .wt-history-actions {
-      display: flex;
-      gap: 4px;
-      margin-top: 5px;
-    }
-    .wt-history-nav .wt-btn-sm,
-    .wt-history-actions .wt-btn-sm {
-      flex: 1;
-    }
-
     /* Status row */
     .wt-status-row {
       display: flex;
@@ -4173,6 +4774,31 @@
     .wt-fact-value.wt-tone-wait { color: #fcd34d; }
     .wt-fact-value.wt-tone-err { color: #fca5a5; }
     .wt-fact-value.wt-tone-muted { color: #9aa3ad; }
+    .wt-link-switch {
+      display: flex;
+      gap: 4px;
+      min-width: 0;
+    }
+    .wt-link-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 2px 6px;
+      border: 1px solid #3a4452;
+      border-radius: 4px;
+      background: #28303a;
+      color: #aebdcd;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .wt-link-btn:hover { background: #313c49; border-color: #4a5a6f; }
+    .wt-link-btn.wt-link-active {
+      background: #1a5a8a;
+      border-color: #2a7aba;
+      color: #e7f6ff;
+      font-weight: 600;
+    }
     .wt-status-hint {
       display: flex;
       gap: 8px;
@@ -4303,17 +4929,20 @@
       margin: 4px 0;
       position: relative;
       display: inline-block;
+      text-align: center;
     }
     .wt-image-preview {
       display: block;
+      margin-left: auto;
+      margin-right: auto;
       max-width: 100%;
       max-height: 120px;
       border: 1px solid #3a4558;
       border-radius: 4px;
-      cursor: grab;
+      cursor: zoom-in;
     }
     .wt-image-preview:active {
-      cursor: grabbing;
+      cursor: zoom-in;
     }
     .wt-image-hint {
       display: block;
@@ -4515,6 +5144,169 @@
       border-color: #2a7aba;
     }
 
+    /* Full-viewport image lightbox */
+    #wt-image-lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 14px 16px;
+      background: rgba(8, 10, 14, 0.52);
+      color: #dbe6f2;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 12px;
+      user-select: none;
+      outline: none;
+    }
+    #wt-image-lightbox * { box-sizing: border-box; }
+    .wt-image-lightbox-close {
+      position: absolute;
+      top: 14px;
+      right: 16px;
+      z-index: 2;
+      width: 34px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 1px solid #3a4452;
+      border-radius: 50%;
+      background: rgba(24, 29, 37, 0.9);
+      color: #e6edf5;
+      font: 18px/1 system-ui, sans-serif;
+      cursor: pointer;
+    }
+    .wt-image-lightbox-close:hover { background: #3a4452; }
+    .wt-image-lightbox-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+    }
+    .wt-image-lightbox-head {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+      min-height: 0;
+      text-align: center;
+    }
+    .wt-image-lightbox-caption {
+      max-width: 100%;
+      overflow: hidden;
+      padding: 0 44px;
+      color: #c9d5e2;
+      font-size: 12px;
+      line-height: 1.4;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .wt-image-lightbox-error {
+      padding: 0 44px;
+      color: #fca5a5;
+      font-size: 11px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .wt-image-lightbox-media {
+      flex: 0 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+    }
+    .wt-image-lightbox-prep .wt-image-lightbox-media { height: 100%; }
+    .wt-image-lightbox-img {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 4px;
+      box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55);
+    }
+    .wt-image-lightbox-actions {
+      flex: none;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .wt-image-lightbox-nav {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .wt-image-lightbox-nav:first-child { justify-content: flex-end; }
+    .wt-image-lightbox-nav:last-child { justify-content: flex-start; }
+    .wt-image-lightbox-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid #3a4452;
+      border-radius: 4px;
+      background: #28303a;
+      color: #c0ccd8;
+      cursor: pointer;
+    }
+    .wt-image-lightbox-icon-btn:hover:not(:disabled) {
+      background: #313c49;
+      border-color: #4a5a6f;
+    }
+    .wt-image-lightbox-icon-btn:disabled,
+    .wt-image-lightbox-actions button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .wt-image-lightbox-center-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    #wt-image-lightbox .wt-image-lightbox-send,
+    #wt-image-lightbox .wt-image-lightbox-copy {
+      width: auto;
+      min-width: 54px;
+      height: 30px;
+      padding: 3px 12px;
+    }
+    .wt-image-lightbox-feedback {
+      flex: none;
+      min-height: 16px;
+      color: #ffffff;
+      font-size: 11px;
+      line-height: 1.45;
+      text-align: center;
+    }
+    .wt-image-lightbox-feedback-error {
+      color: #ef4444;
+    }
+
     /* Drop zone（拖拽返回图片） */
     .wt-drop-zone {
       margin-top: 8px;
@@ -4532,8 +5324,7 @@
       user-select: none;
       pointer-events: none;
     }
-    #wt-prep-inject,
-    #wt-prep-clear {
+    #wt-prep-inject {
       flex: 1;
     }
     .wt-drop-zone-hover {
@@ -4646,8 +5437,10 @@
     // etc.) where pointer events may be consumed by the Canvas library before reaching us.
     const quickPasteInject = (event) => {
       if (!state.quickPasteEnabled) return;
+      if (imageLightbox) return; // 全屏预览打开时不触发全局图片注入
       // 忽略面板自身的交互，避免与「注入剪贴板」按钮的 clipboard.write 产生竞态
       if (event && event.target && panelRoot && panelRoot.contains(event.target)) return;
+      if (event && event.target && event.target.closest && event.target.closest("#wt-image-lightbox")) return;
       if (!(state.imageInfo && state.imageInfo.blobUrl)) return;
       const fp = state.imageInfo.blobUrl;
       if (fp === _lastClipboardFingerprint) return;
