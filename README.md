@@ -11,7 +11,7 @@ A local, manual-only bridge between Photoshop and web-based image tools on Windo
 
 ## 📖 图文使用说明（新手推荐先看这个）
 
-**第一次安装、不知道怎么操作按钮？** 请看带大图的逐步说明，从「Chrome + 篡改猴 + 网页脚本 + PS 插件」全部从头讲起，包含 **28 张实拍步骤图**：
+**第一次安装、不知道怎么操作按钮？** 请看带大图的逐步说明，从「Chrome + 篡改猴 + 网页脚本 + PS 插件」全部从头讲起，包含 **43 张实拍步骤图**：
 
 ### 👉 [打开《PS to Web Transporter 图文使用说明》](docs/使用说明-图片版.md)
 
