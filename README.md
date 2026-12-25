@@ -4,6 +4,8 @@
 
 把 Photoshop 里选中的画面发到网页 AI 或在线工具，用它们的功能处理；再把结果贴回 Photoshop 原来的位置。少一点反复保存、切换窗口、拖文件、对位置，把时间留给创作。
 
+网页上的登录、上传确认、输入提示词和点击生成仍由你完成；工具负责把图片送过去、把结果带回来。
+
 A semi-automatic image bridge between Photoshop and web-based tools on Windows.
 
 > 当前公开版本：**v1.15.88**（2026-12-18 首次公开）
@@ -44,6 +46,12 @@ A semi-automatic image bridge between Photoshop and web-based tools on Windows.
 | 百度图片 | [image.baidu.com](https://image.baidu.com/) | 图片搜索 / 以图搜图 |
 
 > 验证的是图片互传链路；部分 Canvas 类网站或跨站 iframe 可能拦截自动粘贴 / 右键 / 下载，可改用「注入剪贴板」+ `Ctrl+V`、粘贴发送、截屏发送或 PS「手动置入」。工具不会绕过网站的登录、付费或额度规则。
+
+## ⚠️ 使用边界：它是辅助工具，不是“AI 反代”
+
+本软件不是任何 AI 网站的官方客户端、开放 API、反向代理（俗称“反代”）或账号共享服务。官方版本把图片传送、捕获回传和选区对齐自动化；登录、输入提示词、点击生成仍需你在网页上操作。
+
+请不要使用或制作声称“自动刷额度 / 自动提交 / 免 API / 账号共享 / 绕过验证码或风控”的修改版。这类用法可能违反目标网站的服务条款，导致限流、警告、封号或法律风险。修改、再分发请遵守 [使用声明](docs/USAGE_STATEMENT.md)。
 
 ## 🔌 给开发者：它还是个基础工具
 
