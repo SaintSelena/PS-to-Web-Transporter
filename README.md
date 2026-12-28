@@ -61,11 +61,11 @@ A semi-automatic image bridge between Photoshop and web-based tools on Windows.
 
 ## 📖 图文使用说明（新手推荐先看这个）
 
-**第一次安装、不知道怎么操作按钮？** 请看带大图的逐步说明，从「Chrome + 篡改猴 + 网页脚本 + PS 插件」全部从头讲起，包含 **44 张实拍步骤图**：
+**第一次安装、不知道怎么操作按钮？** 请看带大图的逐步说明，从「环境检查 → Photoshop 插件 → Chrome + 篡改猴 + 网页脚本 → 连接验证」全部从头讲起，包含 **44 张实拍步骤图**：
 
 ### 👉 [打开《PS to Web Transporter 图文使用说明》](docs/使用说明-图片版.md)
 
-内容覆盖：安装前的四项准备 → Chrome 安装篡改猴与用户脚本 → Photoshop 插件安装与首次启动授权 → 从 PS 发图到网页 → 在 AI 网站粘贴上传 → 右键/下载把结果送回 PS → 各个设置项、手动发送方式、局域网模式与日志位置。
+内容覆盖：安装前的环境检查（Windows / Node） → Photoshop 插件安装与首次启动授权 → Chrome 安装篡改猴与用户脚本 → 确认两边连接 → 从 PS 发图到网页 → 在 AI 网站粘贴上传 → 右键/下载把结果送回 PS → 各个设置项、手动发送方式、局域网模式与日志位置。
 
 > 截图里字号较小的注释可以 **点击图片打开原尺寸大图** 查看。本说明与 [安装与升级指南（文字版）](docs/INSTALL.md) 配合使用。
 
@@ -86,8 +86,9 @@ A semi-automatic image bridge between Photoshop and web-based tools on Windows.
 > 两个文件版本号必须一致；压缩包里的 `PS-to-Web` 文件夹必须保留，不要只把 `manifest.json` 拖进 `Plug-ins`。
 > 更新时请同时替换 PS 插件文件夹和油猴脚本。
 
-### 三步快速安装
+### 四步快速安装
 
+0. **检查环境**：Windows 10/11；当前手动安装需确认 Node.js（桥接优先使用 Adobe CC 自带 Node，找不到时再安装 LTS）。统一安装引导程序发布后会自动扫描并内置 Node，详见图文指南第 0 步。
 1. **装 PS 端**：完全退出 Photoshop。把 `PS-to-Web-Transporter-v1.15.88-plugin.zip` 解压到 Photoshop 的 `Plug-ins` 目录，最终应存在：
    `C:\Program Files\Adobe\Adobe Photoshop 2026\Plug-ins\PS-to-Web\manifest.json`
    （您的 Photoshop 版本或安装盘不同时，用对应目录替换前面部分。）然后重启 Photoshop。

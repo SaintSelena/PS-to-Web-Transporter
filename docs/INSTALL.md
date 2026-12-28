@@ -1,7 +1,14 @@
 # 安装与升级指南
 
 > 适用版本：v1.15.88（Windows）
-> 不想看长文？先看带 28 张截图的 **[图文使用说明](使用说明-图片版.md)**，或 README 顶部有「三步快速安装」。本文件是文字版清单，用于照着做或交给 Agent 时逐项核对。
+> 不想看长文？先看带 44 张截图的 **[图文使用说明](使用说明-图片版.md)**，或 README 顶部有「四步快速安装」。本文件是文字版清单，用于照着做或交给 Agent 时逐项核对。
+
+## 0. 安装前检查环境
+
+- Windows 10 / 11（64 位）。
+- Photoshop 24.2 或更高版本。
+- Chrome 或其他 Chromium 系浏览器。
+- Node.js：桥接运行时需要 `node.exe`，启动器会优先使用 Adobe Creative Cloud 自带的 Node；找不到时安装 Node.js LTS（系统 PATH 可用，或默认路径 `C:\Program Files\nodejs\node.exe`）。统一安装引导程序发布后会自动扫描并内置 Node。
 
 ## 1. 先下载两个正式文件
 
